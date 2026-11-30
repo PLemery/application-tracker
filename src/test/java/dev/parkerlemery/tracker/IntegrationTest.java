@@ -11,6 +11,8 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
+import dev.parkerlemery.tracker.support.TestUsers;
+
 /**
  * Full-context integration test against a real PostgreSQL (Testcontainers) with MockMvc.
  * All DB/web tests share this exact configuration so Spring reuses one context and one
@@ -20,7 +22,7 @@ import org.springframework.test.context.ActiveProfiles;
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 @SpringBootTest
-@Import(TestcontainersConfiguration.class)
+@Import({ TestcontainersConfiguration.class, TestUsers.class })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 public @interface IntegrationTest {

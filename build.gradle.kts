@@ -47,4 +47,6 @@ dependencies {
 
 tasks.withType<Test> {
 	useJUnitPlatform()
+	// Silences "Sharing is only supported for boot loader classes" (CDS + agent-appended classpath).
+	jvmArgs("-Xshare:off")
 }
