@@ -56,7 +56,7 @@ The service layer enforces this as a state machine. Any request for a move not i
    ├── Repositories  → SQL to Postgres
    ├── Importers     → fill in job details from a URL
    ├── Email ingest  → match email to application, classify, apply or queue for review
-   └── Scheduler     → reminders, auto-ghost, posting liveness, weekly digest
+   └── Jobs          → reminders, auto-ghost, posting liveness, digest, email check (triggered by GitHub Actions on a schedule)
         │
         ▼
   PostgreSQL
@@ -66,7 +66,7 @@ The service layer enforces this as a state machine. Any request for a move not i
 | Area | Choice |
 |---|---|
 | Language / framework | Java 25 (LTS), Spring Boot 4, Gradle (wrapper included) |
-| Database | PostgreSQL (Docker locally, managed Postgres in production) |
+| Database | PostgreSQL (Docker locally, Neon free tier in production) |
 | Data access | Spring Data JPA for CRUD, plain SQL (`JdbcClient`) for analytics queries |
 | Migrations | Flyway |
 | Auth | Spring Security: session login for the web UI, JWT for the REST API (two security filter chains) |
@@ -76,7 +76,7 @@ The service layer enforces this as a state machine. Any request for a move not i
 | Email out | Spring Mail (SMTP) |
 | Testing | JUnit 5, MockMvc, Testcontainers (real Postgres in tests), GreenMail (fake mail server), WireMock (fake job board APIs) |
 | Docs | springdoc-openapi (Swagger UI) |
-| DevOps | Docker (OrbStack locally), Docker Compose, GitHub Actions CI, Render hosting |
+| DevOps | Docker (OrbStack locally), Docker Compose, GitHub Actions (CI + scheduled job triggers), Render free web service |
 
 ---
 
@@ -259,7 +259,7 @@ Most status changes come with an email: "Thanks for applying", "Complete this as
 
 ```
 Gmail filter (ATS senders, "application", "interview", ...) → label "job-apps"
-        │  IMAP poll every 10 min, read-only, only that label
+        │  IMAP check every ~30 min, read-only, only that label
         ▼
 EmailIngestService
   1. Skip if message_id already seen
@@ -299,14 +299,14 @@ Details that matter:
 
 | Job | Runs | What it does |
 |---|---|---|
-| Follow-up reminders | Daily, 8am in my timezone | Stage-specific: follow up 14 days after applying, thank-you note 24h after an interview, check-in 7 days after an interview. One `reminders` row per send, unique, so a reminder never goes out twice. |
+| Follow-up reminders | Daily | Stage-specific: follow up 14 days after applying, thank-you note 24h after an interview, check-in 7 days after an interview. One `reminders` row per send, unique, so a reminder never goes out twice. |
 | "Did you apply?" | Daily | SAVED for 3+ days with no confirmation email → one-click prompt to mark APPLIED or keep it saved. |
 | Auto-ghost | Daily | APPLIED/OA/INTERVIEW with no status change in 30 days (14 if the posting has closed) → GHOSTED, `changed_by = SCHEDULER`. A later email reply moves it back. |
 | Posting liveness | Daily | Re-checks the job board API or `job_url`. A 404 or "no longer accepting" sets `posting_closed_at`. |
 | Interview prep | Night before | Emails the description snapshot, my notes, and the contacts for tomorrow's interviews. |
 | Weekly digest | Sunday | Funnel, applications still waiting, this week vs. last week. |
 
-If the app ever runs on more than one instance, add ShedLock so each job runs only once.
+**How jobs run on free hosting:** the free app sleeps when idle, so jobs can't rely on in-app timers. A GitHub Actions workflow calls a secret-protected `/internal/jobs/{job}` endpoint on a schedule, which wakes the app. Each job catches up on everything due since its last run and is safe to run twice, so late or missed runs fix themselves.
 
 ### 3. Later automation ideas
 - **Browser extension:** a "Save to tracker" button that sends the page I'm already looking at, which handles LinkedIn and Workday. It could also detect Greenhouse/Lever "application submitted" pages and mark APPLIED right away.

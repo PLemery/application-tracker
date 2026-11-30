@@ -43,16 +43,19 @@ Quality is more important than speed. Parker explicitly asked for good work over
 
 - **Machine:** macOS, Java 27 installed (build targets Java 25 via Gradle toolchain), Docker via OrbStack (working), no system Maven/Gradle (use the Gradle wrapper), `gh` logged in as `PLemery`.
 - **Framework:** Spring Boot 4 (Parker confirmed). Generate the project from start.spring.io with the latest 4.x and pin versions from there.
-- **Hosting:** Render, paid always-on web service + managed Postgres. Free tiers sleep and would stop the scheduler and IMAP polling. Render has no native Java runtime, so the app ships as a Docker image.
+- **Everything free (Parker).** No paid hosting, and nothing running on Parker's computer to keep it alive.
+  - **App:** Render **free** web service, deployed as a Docker image (Render has no native Java runtime). It sleeps after 15 idle minutes, and the first request after that takes ~30–60 s. Free instances have **512 MB RAM**, so the JVM must be tuned to fit (heap limits, lazy init where sensible) and startup kept fast.
+  - **Database:** **Neon** free Postgres. Not Render's free Postgres, which is deleted after 30 days. Neon's free tier doesn't expire; it also scales to zero, so the first query after idle is slightly slower.
+  - **Timer:** **GitHub Actions scheduled workflows** (free for public repos) call the app's job-trigger endpoint. This replaces relying on in-app timers, which can't fire while the app is asleep. GitHub's schedule can run minutes late, and scheduled workflows are disabled after 60 days without repo activity.
 - **Email:** Gmail with an app password, for both IMAP (reading the `job-apps` label) and SMTP (sending reminders). Not the Gmail API: its restricted scope means weekly re-login for an app in Google's Testing mode.
 - **Secrets:** environment variables only. Locally, a git-ignored `.env` file imported by Spring; in production, Render's environment settings. Parker enters the values; they are never pasted into chat.
-- **Human dependencies:** Parker already has a Render account; the Render plugin must be signed in (`/mcp`) before the M1 deploy, and Parker approves creating paid resources. Parker also creates the Gmail app password, label, and filter (start of M2). Everything else is done by the agents.
+- **Human dependencies:** Parker already has a Render account; the Render plugin must be signed in (`/mcp`) before the M1 deploy. Parker creates a free Neon account before the M1 deploy. Parker also creates the Gmail app password, label, and filter (start of M2). Everything else is done by the agents.
 
 ## 4. Approaches considered
 
 | | Approach | Trade-off |
 |---|---|---|
-| **A (chosen)** | **Usable first, then automate.** M1 = core tracking + simple server-rendered UI + deploy; then URL import + scheduler; then email ingestion. | Fastest path to a live, usable app with no loss in final quality. Real usage informs the automation design. Requires two auth styles (session + JWT). |
+| **A (chosen)** | **Usable first, then automate.** M1 = core tracking + simple server-rendered UI + deploy; then email ingestion; then URL import + scheduler. | Fastest path to a live, usable app with no loss in final quality. Real usage informs the automation design. Requires two auth styles (session + JWT). |
 | B | Same order, React front end | More full-stack credibility, but roughly doubles UI work, adds a second codebase, delays the first live version a lot. |
 | C | README's original order: all backend first, UI last | Cleanest story on paper, but no usable app or live link until the end (~2–3 weeks), and automation gets designed from guesses instead of real use. |
 
@@ -118,12 +121,20 @@ Marked **(Parker)** when Parker decided it, **(Claude)** when it's my call that 
 
 ### Deployment
 - **Multi-stage Dockerfile** (build with the wrapper, run on a slim JRE image), Docker Compose for local Postgres (Claude).
-- **Render:** web service from the Dockerfile + managed Postgres, deploys from `main`, Flyway migrates at startup, `/actuator/health` as the health check (Claude). Infrastructure described in a `render.yaml` Blueprint so it's reproducible (Claude).
+- **Render free web service** from the Dockerfile, deploys from `main`, `DATABASE_URL` points at **Neon**, Flyway migrates at startup, `/actuator/health` as the health check (Claude). Infrastructure described in a `render.yaml` Blueprint so it's reproducible (Claude).
+- **Wake-up notice:** the login page and README say the free host may take up to a minute to wake (Claude).
 - **Swagger UI** at `/swagger-ui` on the live site.
 
+### Background jobs: triggered, catch-up, idempotent (Claude, follows from "everything free")
+- Jobs don't rely on in-app timers in production. Each job is a service method exposed through **`POST /internal/jobs/{job}`**, protected by a secret token header (env var) and excluded from the user-facing security chains. A GitHub Actions workflow calls it on a schedule. A small retry handles cold starts. Locally, an optional `@Scheduled` profile calls the same methods.
+- **Every job catches up.** It processes everything that became due since the last successful run (unread emails, reminders with `remind_at <= now` and not yet sent, applications past the ghost threshold), not only "today's" items. Late, missed, or doubled runs are safe.
+- **Every job is idempotent.** Unique keys (`message_id`, reminder rows) and conditional updates make a second run a no-op. A `job_runs` table records each run (job, started/finished, items processed, error), for debugging and for "since last run" queries.
+- **Schedule:** email check every ~30 min (M2); daily jobs (reminders, auto-ghost, liveness, digest, demo reset) once a day at a fixed UTC time; per-user timezone decides *which day* something is due, not when the job runs.
+- **M1 ships the mechanism** (endpoint, token, `job_runs`, workflow) with one job: the nightly demo reset.
+
 ### Automation details (M2–M3)
-- As written in the README "Feature: automation" section: the URL import strategy design and SSRF rules, the scheduler job table, the email ingestion pipeline (IMAP, dedupe by `Message-ID`, matcher, rule classifier, confidence threshold 0.9, `/inbox` review queue), confirmation-email handling, and backfill.
-- Scheduler jobs run in each user's timezone.
+- As written in the README "Feature: automation" section: the URL import strategy design and SSRF rules, the scheduler job table, the email ingestion pipeline (IMAP, dedupe by `Message-ID`, matcher, rule classifier, confidence threshold 0.9, `/inbox` review queue), confirmation-email handling, and backfill. All of them run as triggered jobs (above).
+- Backfill can take longer than one request should, so it runs in batches across several triggered runs, resuming from where the last batch stopped.
 
 ## 6. Milestones and check-ins
 
@@ -137,7 +148,7 @@ Marked **(Parker)** when Parker decided it, **(Claude)** when it's my call that 
 
 **Backfill and manual entries:** applications Parker types in during M1 will also show up in backfilled email. The matcher treats them like any other match: same status means no-op, a later status advances it, ambiguous matches go to the inbox. No duplicates are created.
 
-Check-in **#1** is approving this document. Outside check-ins, the main agent stops only for things only Parker can do (Render account, Gmail app password, permission prompts), batched into one request.
+Check-in **#1** is approving this document. Outside check-ins, the main agent stops only for things only Parker can do (Render plugin sign-in, Neon account, Gmail app password, entering secrets, permission prompts), batched into one request.
 
 Each milestone gets its **own implementation plan** (superpowers `writing-plans`), written just before that milestone starts, so later plans can use what was learned from earlier ones.
 
