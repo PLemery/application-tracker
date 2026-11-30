@@ -94,7 +94,7 @@ Open http://localhost:8080.
 ./gradlew test      # runs the tests against a throwaway Postgres 17 (Testcontainers)
 ```
 
-Local settings can go in a git-ignored `.env` file; `.env.example` lists the variable names.
+To override the dev defaults locally, put `APP_*` settings (`APP_JWT_SECRET`, `APP_JOBS_TOKEN`, `APP_REGISTRATION_ENABLED`, `APP_DEMO_ENABLED`, `APP_DEMO_PASSWORD`) in a git-ignored `.env` file. Locally the database comes from `compose.yaml`, so the `SPRING_DATASOURCE_*` names in `.env.example` are only needed as real environment variables in production.
 
 ---
 

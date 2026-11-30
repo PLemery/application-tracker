@@ -25,18 +25,19 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
 
-# Local development defaults. The prod profile overrides these from environment variables.
+# Local development defaults. Each ${NAME:default} placeholder reads NAME from a real environment
+# variable or from the git-ignored .env file (imported above), falling back to the dev default.
 app:
   default-timezone: America/New_York
   registration:
-    enabled: true
+    enabled: ${APP_REGISTRATION_ENABLED:true}
   jwt:
-    # DEV ONLY: local development signing key. Never use in production; set APP_JWT_SECRET instead.
-    secret: A7SGk4w2xZ9W1iwwfDdkH+E+UCcaMaDyyl5CC5ImPzNG6yer59EDxJCsTM6u832q
+    # DEV ONLY: local development signing key. Never use in production; set APP_JWT_SECRET.
+    secret: ${APP_JWT_SECRET:A7SGk4w2xZ9W1iwwfDdkH+E+UCcaMaDyyl5CC5ImPzNG6yer59EDxJCsTM6u832q}
     ttl: PT2H
   jobs:
-    token: dev-jobs-token
+    token: ${APP_JOBS_TOKEN:dev-jobs-token}
   demo:
-    enabled: false
+    enabled: ${APP_DEMO_ENABLED:false}
     email: demo@example.com
-    password:
+    password: ${APP_DEMO_PASSWORD:}
