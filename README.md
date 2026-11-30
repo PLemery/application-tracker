@@ -99,8 +99,11 @@ applications     (id, user_id, company_id, resume_id, title, job_url,
                   applied_at, last_status_change_at, updated_at)
                  UNIQUE (user_id, job_url)
 
-status_history   (id, application_id, old_status, new_status, changed_at,
+status_history   (id, application_id, old_status, new_status,
+                  occurred_at,                           -- when it really happened (stats use this)
+                  recorded_at,                           -- when the row was written
                   changed_by,                            -- MANUAL | EMAIL | SCHEDULER | EXTENSION
+                  is_correction, reverted_by_id,         -- fixes and undo, without editing old rows
                   inbound_email_id)                      -- which email caused it, if any
 
 interviews       (id, application_id, scheduled_at, type, notes)
@@ -334,8 +337,8 @@ Usable first, then automate. Milestone 1 gets a live, usable app on my resume as
 | Milestone | Scope | Done when |
 |---|---|---|
 | **1. Usable + live** | Project setup (Gradle, Docker Compose Postgres, Flyway, Testcontainers, CI); register/login (session for UI, JWT for API); applications, companies, resumes, interviews, contacts; status state machine + `status_history`; search; stats endpoints; web UI (list, detail, add/edit, dashboard); Swagger; Dockerfile; deploy to Render | I'm tracking my real applications on the live site, and the link is on my resume |
-| **2. Smart input + scheduler** | URL import (Greenhouse, Lever, Ashby APIs, JSON-LD, meta tags, SSRF-safe client); outbound email; scheduler (stage-specific reminders, "did you apply?", auto-ghost, posting liveness, interview prep, weekly digest) | Pasting a Greenhouse link fills the form, and stale applications get reminders and end up GHOSTED on their own |
-| **3. Email ingestion** | IMAP reader, matcher, rule classifier, confirmation-email handling, backfill, `/inbox` review queue | A real rejection email updates the status without my input |
+| **2. Email ingestion + backfill** | IMAP reader, matcher, rule classifier, confirmation-email handling, backfill of past months, `/inbox` review queue | My past applications show up from my inbox with the right dates, and a real rejection email updates the status without my input |
+| **3. Smart input + scheduler** | URL import (Greenhouse, Lever, Ashby APIs, JSON-LD, meta tags, SSRF-safe client); outbound email; scheduler (stage-specific reminders, "did you apply?", auto-ghost, posting liveness, interview prep, weekly digest) | Pasting a Greenhouse link fills the form, and stale applications get reminders and end up GHOSTED on their own |
 | **4. Stretch** | Browser extension, LLM classifier/extraction, board watcher, ICS feed, resume suggestion, resume file uploads | — |
 
 ---
