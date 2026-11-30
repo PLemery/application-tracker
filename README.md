@@ -1,0 +1,354 @@
+# Application Tracker
+
+A Spring Boot + PostgreSQL web app for tracking job applications. You paste a job URL and the app fills in the details. After that, it does most of the tracking itself: it reads your job-related emails to update statuses, marks applications as ghosted when they go quiet, notices when postings close, and sends follow-up reminders. A dashboard shows how your search is going.
+
+> **Status:** idea / planning
+> **Goal:** a resume-quality backend project I'll actually use during my own job search.
+
+---
+
+## Why build this
+
+- **Resume:** shows Spring Boot, PostgreSQL, REST APIs, security, scheduled jobs, email processing, and analytics SQL, which are the skills Java and backend roles look for.
+- **Real use:** I need to track applications anyway, so it gets real use instead of being a throwaway demo.
+- **Interview story:** "I built this for my own job search, then automated the boring parts" leads naturally into the design decisions below.
+
+---
+
+## How it works (one application, start to finish)
+
+1. **Find a job.** Click **Add Application** and paste the job URL. The app pre-fills the company, title, location, and salary. I fix anything wrong, pick which resume I'm sending, and save it as **Saved**.
+2. **Apply.** I submit the application on the company's site. The "Thanks for applying" email arrives, and the app moves the application to **Applied** on its own, dated when the email was sent. If I applied without saving it first (e.g. LinkedIn Easy Apply), the app creates the application from the email.
+3. **No response.** Every morning a scheduled job checks for stale applications and emails me: *"You applied to Stripe 14 days ago. Consider following up."* After 30 days of silence, or sooner if the posting has closed, it marks the application **Ghosted**.
+4. **Progress.** An OA invite or interview email moves it to **OA** or **Interview**. I add the interview date, interviewer, prep notes, and recruiter contact. The night before, I get a prep email with the saved job description and my notes.
+5. **Outcome.** A rejection or offer email marks it **Rejected** or **Offer**. Every change is stored in history, along with who made it: me, an email, or the scheduler.
+6. **Review queue.** When the app isn't sure about an email (low confidence or an unknown company), it doesn't guess. The email goes into a queue for me to approve with one click.
+7. **Dashboard.** Shows the funnel (60 applied → 12 OAs → 5 interviews → 1 offer), callback rate per resume version, average reply time, and how many applications are still waiting. A weekly digest email sends the same numbers.
+
+### Stages and allowed transitions
+
+`SAVED → APPLIED → OA → INTERVIEW → OFFER`, and from most stages an application can also end as `REJECTED`, `GHOSTED`, or `WITHDRAWN`.
+
+| From | Can move to |
+|---|---|
+| SAVED | APPLIED, WITHDRAWN |
+| APPLIED | OA, INTERVIEW, OFFER, REJECTED, GHOSTED, WITHDRAWN |
+| OA | INTERVIEW, REJECTED, GHOSTED, WITHDRAWN |
+| INTERVIEW | OFFER, REJECTED, GHOSTED, WITHDRAWN |
+| GHOSTED | OA, INTERVIEW, OFFER, REJECTED (a late reply brings it back) |
+| OFFER | WITHDRAWN (declined) |
+| REJECTED, WITHDRAWN | — (final) |
+
+The service layer enforces this as a state machine. Any request for a move not in the table gets `409 Conflict`. Automated changes follow the same rules as manual ones. To fix a mistake, you add a new history row; you never edit the old one.
+
+---
+
+## Architecture
+
+```
+  Browser / front end            Gmail (label "job-apps")
+        │   HTTP + JWT                 │  IMAP poll
+        ▼                              ▼
+  Spring Boot app
+   ├── Controllers   → receive requests (/applications, /stats, /import, /inbox)
+   ├── Services      → business rules (state machine; status change also writes history)
+   ├── Repositories  → SQL to Postgres
+   ├── Importers     → fill in job details from a URL
+   ├── Email ingest  → match email to application, classify, apply or queue for review
+   └── Scheduler     → reminders, auto-ghost, posting liveness, weekly digest
+        │
+        ▼
+  PostgreSQL
+```
+
+### Tech stack
+| Area | Choice |
+|---|---|
+| Language / framework | Java 21, Spring Boot 3 |
+| Database | PostgreSQL (Docker locally) |
+| Data access | Spring Data JPA or JdbcTemplate |
+| Migrations | Flyway |
+| Auth | Spring Security + JWT |
+| HTML parsing | Jsoup |
+| Email in | Jakarta Mail / Spring Integration Mail (IMAP) |
+| Email out | Spring Mail |
+| Testing | JUnit 5, MockMvc, Testcontainers (real Postgres in tests), GreenMail (fake mail server in tests) |
+| Docs | springdoc-openapi (Swagger UI) |
+| DevOps | Docker Compose, GitHub Actions CI |
+| Front end (later) | React or Thymeleaf |
+
+---
+
+## Database schema
+
+```
+users            (id, email, password_hash, timezone, created_at)
+
+companies        (id, user_id, name, domain, website)
+                 UNIQUE (user_id, name)
+
+resumes          (id, user_id, label, file_url, uploaded_at)
+
+applications     (id, user_id, company_id, resume_id, title, job_url,
+                  location, found_via,                   -- LINKEDIN, REFERRAL, CAREERS_PAGE, ...
+                  status, salary_min, salary_max,
+                  salary_currency, salary_period,        -- USD / YEAR, HOUR
+                  notes, description_snapshot,
+                  posting_closed_at,                     -- set by the liveness check
+                  applied_at, last_status_change_at, updated_at)
+                 UNIQUE (user_id, job_url)
+
+status_history   (id, application_id, old_status, new_status, changed_at,
+                  changed_by,                            -- MANUAL | EMAIL | SCHEDULER | EXTENSION
+                  inbound_email_id)                      -- which email caused it, if any
+
+interviews       (id, application_id, scheduled_at, type, notes)
+contacts         (id, company_id, name, email, role, linkedin_url)
+
+reminders        (id, application_id, kind, remind_at, sent_at)
+                 UNIQUE (application_id, kind, remind_at)   -- can't send the same reminder twice
+
+inbound_emails   (id, user_id, message_id, from_address, subject, received_at,
+                  body_text, application_id, detected_status, confidence,
+                  state)                                 -- AUTO_APPLIED | PENDING_REVIEW | ACCEPTED | DISMISSED
+                 UNIQUE (user_id, message_id)            -- the same email is never processed twice
+```
+
+**Main design decision:** store history, not just current state. If only `status = REJECTED` were stored, stats like "average days to reply" or "OA → interview conversion" would be impossible. `status_history` is an append-only log, and all the analytics come from it. The `changed_by` column shows whether I made a change or an automation did. That makes automated changes easy to check and to undo.
+
+### Stat definitions
+- **Callback rate** (per resume) = applications that reached OA or later ÷ applications that reached APPLIED.
+- **Reply time** = days from APPLIED to the first later change that wasn't made by the scheduler (so an auto-GHOSTED doesn't count as a reply).
+- **Stale** = time since `last_status_change_at`, not `updated_at`. Editing notes shouldn't reset the follow-up timer.
+
+---
+
+## API (draft)
+
+```
+POST   /auth/register
+POST   /auth/login                        → returns JWT
+
+POST   /applications/import   {url}       → returns pre-filled fields (does NOT save)
+GET    /applications?status=INTERVIEW&q=google
+POST   /applications
+GET    /applications/{id}
+PUT    /applications/{id}                 → edits fields; status is NOT accepted here
+PATCH  /applications/{id}/status          → the only way to change status; writes status_history
+GET    /applications/{id}/history
+DELETE /applications/{id}
+
+GET    /companies                          (created automatically by name on import/save)
+PUT    /companies/{id}
+POST   /companies/{id}/contacts
+
+POST   /applications/{id}/interviews
+PUT    /interviews/{id}
+DELETE /interviews/{id}
+
+POST   /resumes                            (file upload)
+GET    /resumes
+
+GET    /inbox                              → emails waiting for review
+POST   /inbox/{id}/accept                  → apply the detected status (optionally corrected)
+POST   /inbox/{id}/dismiss
+
+GET    /stats/funnel                       → count per stage
+GET    /stats/resume-performance           → callback rate per resume
+GET    /stats/response-time                → avg days to first reply
+GET    /stats/weekly                       → applications and replies per week (date_trunc)
+```
+
+---
+
+## Feature: autofill from a job URL
+
+Paste a link, and the backend fetches the page and pulls out the details. The form opens **pre-filled but editable**.
+
+### Ways to extract details, tried in order
+1. **Job board APIs** (most reliable). Greenhouse, Lever, and Ashby have free public job board APIs. Detect the domain and call the API instead of scraping.
+   ```
+   boards.greenhouse.io/stripe/jobs/12345        (also job-boards.greenhouse.io)
+     → GET boards-api.greenhouse.io/v1/boards/stripe/jobs/12345
+   jobs.lever.co/acme/<id>
+     → GET api.lever.co/v0/postings/acme/<id>
+   jobs.ashbyhq.com/acme/<id>
+     → GET api.ashbyhq.com/posting-api/job-board/acme   (find the job by id)
+   ```
+   Many company career pages are Greenhouse underneath and carry a `?gh_jid=12345` parameter. Detect that too.
+2. **JSON-LD `JobPosting`.** Many job pages include structured data for Google Jobs in a `<script type="application/ld+json">` tag. Parse it with Jsoup to get the title, company, location, and sometimes salary.
+3. **Meta tags.** `<title>`, `og:title`, and `og:site_name` as a fallback.
+4. **Manual.** Leave the rest blank for me to fill in.
+
+### Where it won't work well
+| Site | Problem | Workaround |
+|---|---|---|
+| LinkedIn / Indeed | Login required, blocks bots, terms forbid scraping | Browser extension (the page is already open in my browser, so the server never scrapes) or paste the job text |
+| Workday | Page is built by JavaScript, so the raw HTML is empty | Browser extension or paste the job text |
+| Small company sites | No standard format | Meta tags + manual entry, optional LLM extraction |
+
+### Code structure (strategy pattern)
+There are two kinds of importers. API importers work from the URL. HTML extractors work on a page that has already been fetched, so it's fetched only **once**, and their partial results are merged.
+
+```java
+public interface JobBoardApi {                 // Greenhouse, Lever, Ashby
+    boolean supports(URI url);
+    Optional<JobDetails> fetch(URI url);
+}
+
+public interface HtmlExtractor {               // JSON-LD, meta tags
+    JobDetails extract(Document page);         // may fill only some fields
+}
+
+@Component @Order(1) class GreenhouseApi  implements JobBoardApi   { ... }
+@Component @Order(2) class LeverApi       implements JobBoardApi   { ... }
+@Component @Order(3) class AshbyApi       implements JobBoardApi   { ... }
+@Component @Order(1) class JsonLdExtractor  implements HtmlExtractor { ... }
+@Component @Order(2) class MetaTagExtractor implements HtmlExtractor { ... }
+
+@Service
+public class JobImportService {
+    private final List<JobBoardApi> apis;          // Spring injects them sorted by @Order
+    private final List<HtmlExtractor> extractors;
+    private final SafeHttpClient http;             // all SSRF checks live here
+
+    public JobDetails importFrom(String url) {
+        URI uri = http.validate(url);
+
+        for (JobBoardApi api : apis) {
+            if (api.supports(uri)) {
+                Optional<JobDetails> details = safeFetch(api, uri);
+                if (details.isPresent()) return details.get();
+            }
+        }
+
+        Document page = http.fetchHtml(uri);       // fetched once
+        return extractors.stream()
+            .map(e -> safeExtract(e, page))
+            .reduce(JobDetails.empty(url), JobDetails::fillMissingFrom);
+    }
+}
+```
+Supporting a new site means adding **one class**. Spring finds it automatically. `@Order` matters here: Spring doesn't guarantee list order without it, and a catch-all extractor running first would hide the better ones.
+
+### Safety requirements
+- **SSRF protection** (all in `SafeHttpClient`):
+  - Allow only `http`/`https`.
+  - Resolve DNS and check the **resolved IP**, not the hostname string (otherwise `evil.com` can point at `10.0.0.1`).
+  - Block loopback (`127.0.0.0/8`, `::1`), private ranges (`10.x`, `172.16–31.x`, `192.168.x`, `fc00::/7`), link-local (`169.254.x.x`, `fe80::/10`), and `0.0.0.0`.
+  - Turn off automatic redirects and check **every redirect hop** again.
+- Timeouts (around 5 seconds) and a maximum response size.
+- Cache parsed results per URL.
+- Save a **copy of the job description** (`description_snapshot`), because postings often disappear after they close, and the copy is useful for interview prep.
+
+---
+
+## Feature: automation
+
+The goal is that after I click **Save**, I almost never have to change a status by hand.
+
+### 1. Email ingestion (the main feature)
+
+Most status changes come with an email: "Thanks for applying", "Complete this assessment", "Let's schedule a call", "Unfortunately…". The app reads those emails and updates the status.
+
+```
+Gmail filter (ATS senders, "application", "interview", ...) → label "job-apps"
+        │  IMAP poll every 10 min, read-only, only that label
+        ▼
+EmailIngestService
+  1. Skip if message_id already seen
+  2. Match → application
+       sender domain ↔ companies.domain
+       ATS emails (Greenhouse/Lever/Workday) → company name in subject/body, then job title
+  3. Classify → APPLIED | OA | INTERVIEW | REJECTED | OFFER | UNKNOWN
+       RuleClassifier (regex on known phrases) → LlmClassifier fallback (later)
+  4. confidence ≥ 0.9 AND transition allowed → apply it   (changed_by = EMAIL)
+     already in that status                  → no-op (link the email, no new history row)
+     otherwise                               → PENDING_REVIEW in /inbox
+  5. "Thanks for applying" with no matching application → create one (see below)
+```
+
+#### The application confirmation email
+
+This is the most common email, and usually the easiest to read. There are three cases:
+
+| Situation | What happens |
+|---|---|
+| I saved the job first (pasted the URL) | The email matches the SAVED application → move to APPLIED. Easy match, because the company and title are already stored. |
+| I applied directly and never saved it (LinkedIn Easy Apply, a careers page) | No match → **create** the application in APPLIED with the company and title pulled from the email. Then try to fill in the rest: if the company has a Greenhouse/Lever/Ashby board, search its job list for that title to get the `job_url`, location, and description snapshot. If the company or title can't be extracted confidently, it goes to `/inbox` instead. |
+| I already marked it APPLIED by hand | No-op. Link the email to the application and don't add a duplicate history row. |
+
+Details that matter:
+- **`applied_at` comes from the email's `Date` header**, not from when the poller happened to read it.
+- **Same company, several roles:** match on title too. If it's still ambiguous, send the email to `/inbox` instead of guessing.
+- **Structured senders are easy:** LinkedIn Easy Apply, Workday, Greenhouse, and Lever confirmations follow fixed templates, so regex rules handle them reliably without an LLM.
+- **Not every company sends one.** A daily check catches applications SAVED for 3+ days with no confirmation: *"Did you apply to Acme? [Yes] [Not yet]"*.
+- **Backfill on first setup:** run the pipeline over the last few months of the `job-apps` label to build the tracker from applications I've already sent.
+
+- **Why IMAP instead of the Gmail API:** the Gmail read scope is "restricted". An app that stays in Google's *Testing* mode has its refresh tokens expire every 7 days, so I'd have to log in again every week. IMAP with an app password works for a single-user personal app, runs locally, and needs no public webhook URL. The source is behind an `EmailSource` interface, so a forwarding webhook (forward the label to an inbound-parse address) can be added later for multiple users.
+- **Classifiers use the strategy pattern too:** `EmailClassifier` has rule-based and LLM implementations, the same idea as the URL importers.
+- **Privacy:** only the `job-apps` label is read, and only the subject and text body are stored.
+
+### 2. Scheduler jobs
+
+| Job | Runs | What it does |
+|---|---|---|
+| Follow-up reminders | Daily, 8am in my timezone | Stage-specific: follow up 14 days after applying, thank-you note 24h after an interview, check-in 7 days after an interview. One `reminders` row per send, unique, so a reminder never goes out twice. |
+| "Did you apply?" | Daily | SAVED for 3+ days with no confirmation email → one-click prompt to mark APPLIED or keep it saved. |
+| Auto-ghost | Daily | APPLIED/OA/INTERVIEW with no status change in 30 days (14 if the posting has closed) → GHOSTED, `changed_by = SCHEDULER`. A later email reply moves it back. |
+| Posting liveness | Daily | Re-checks the job board API or `job_url`. A 404 or "no longer accepting" sets `posting_closed_at`. |
+| Interview prep | Night before | Emails the description snapshot, my notes, and the contacts for tomorrow's interviews. |
+| Weekly digest | Sunday | Funnel, applications still waiting, this week vs. last week. |
+
+If the app ever runs on more than one instance, add ShedLock so each job runs only once.
+
+### 3. Later automation ideas
+- **Browser extension:** a "Save to tracker" button that sends the page I'm already looking at, which handles LinkedIn and Workday. It could also detect Greenhouse/Lever "application submitted" pages and mark APPLIED right away.
+- **Board watcher:** Greenhouse, Lever, and Ashby can *list* all of a company's jobs. Keep a watchlist of companies and keywords and get a daily email of new matches with one-click Save.
+- **Calendar:** create interviews from `.ics` attachments in emails, and offer an ICS feed of interviews and reminders that my calendar can subscribe to.
+- **Resume suggestion:** compare the job description with each resume version (Postgres full-text search, or pgvector) and suggest the best match. Later, take callback rates into account.
+- **Follow-up drafts:** an LLM drafts the follow-up email to the recruiter contact. It is never sent automatically.
+
+---
+
+## Hard parts (resume and interview material)
+
+- **Per-user data isolation.** Every query must be limited to the logged-in user. Getting this wrong is a real security bug.
+- **State machine + transactions.** Moves outside the transition table are rejected, and a status change and its history insert happen together or not at all (`@Transactional`).
+- **Idempotent automation.** The same email or reminder is never processed twice (unique `message_id`, unique reminder rows), and automated changes are recorded so they can be checked and undone.
+- **Email matching and classification.** Linking a "Thanks for applying" email from a shared ATS sender to the right application, plus confidence thresholds and a review queue.
+- **Analytics SQL.** Funnel and conversion queries using `GROUP BY`, `FILTER`, window functions, and `date_trunc`.
+- **URL import.** Strategy pattern, external APIs, HTML parsing, SSRF protection that holds up against DNS tricks and redirects.
+- **Full-text search.** Postgres `tsvector` search across company, title, notes, and the job description.
+- **Testing against real infrastructure.** Testcontainers for Postgres, GreenMail for IMAP/SMTP, instead of mocks.
+
+---
+
+## Build plan
+
+| Phase | Scope | Done when |
+|---|---|---|
+| **1. Foundation** | Spring Boot project, Docker Compose Postgres, Flyway, Testcontainers set up, register/login with JWT | Can log in and get a token, CI runs tests |
+| **2. Core CRUD** | Applications + companies, status state machine, filter and search the list | Can track applications through the API; bad transitions return 409 |
+| **3. History + stats** | `status_history` with `changed_by`, funnel / resume / response-time / weekly endpoints | Dashboard numbers are correct |
+| **4. URL import** | Greenhouse, Lever, Ashby APIs, JSON-LD, meta fallback, SSRF-safe client | Pasting a Greenhouse link fills the form |
+| **5. Scheduler** | Stage-specific reminders, auto-ghost, posting liveness, weekly digest | Stale applications get reminders and end up GHOSTED on their own |
+| **6. Email ingestion** | IMAP reader, matcher, rule classifier, `/inbox` review queue | A real rejection email updates the status without my input |
+| **7. Front end + deploy** | Simple UI (list, form, inbox, dashboard), Swagger docs, hosted demo | Live link on resume |
+| **8. Stretch** | Browser extension, LLM classifier/extraction, board watcher, ICS feed, resume suggestion | — |
+
+Phases 6 and 7 can swap if I want a live link sooner.
+
+---
+
+## Draft resume bullet
+
+> Built a Spring Boot + PostgreSQL job application tracker that updates itself: an email ingestion pipeline classifies recruiter emails and advances application status (with confidence thresholds and a review queue), scheduled jobs handle reminders, ghost detection and closed-posting checks, and URL import pulls jobs from Greenhouse/Lever/Ashby APIs and JSON-LD with SSRF protection. Audit-logged status history powers funnel analytics; integration-tested with Testcontainers and GreenMail in CI.
+
+Update this with real numbers once built (e.g. "tracked 80+ applications; 70% of status changes automated").
+
+---
+
+## Related
+- **Checkpoint 4 (CSE 3241)** is a Java/SQLite rental system that could also be converted to Spring Boot as practice before building this.
+- **Personal finance tracker** is another Spring Boot + Postgres idea (double-entry ledger, CSV / Plaid Sandbox import).

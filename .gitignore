@@ -1,0 +1,27 @@
+# Build output
+build/
+out/
+target/
+.gradle/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+!.vscode/settings.json
+
+# OS
+.DS_Store
+
+# Secrets / local config
+.env
+.env.*
+!.env.example
+*.local.yml
+application-local.yml
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# Logs
+*.log
