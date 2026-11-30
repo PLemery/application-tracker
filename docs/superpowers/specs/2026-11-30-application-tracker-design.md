@@ -46,7 +46,7 @@ Quality is more important than speed. Parker explicitly asked for good work over
 - **Hosting:** Render, paid always-on web service + managed Postgres. Free tiers sleep and would stop the scheduler and IMAP polling. Render has no native Java runtime, so the app ships as a Docker image.
 - **Email:** Gmail with an app password, for both IMAP (reading the `job-apps` label) and SMTP (sending reminders). Not the Gmail API: its restricted scope means weekly re-login for an app in Google's Testing mode.
 - **Secrets:** environment variables only. Locally, a git-ignored `.env` file imported by Spring; in production, Render's environment settings. Parker enters the values; they are never pasted into chat.
-- **Human dependencies:** Parker must create the Render account (end of M1) and the Gmail app password, label, and filter (start of M2). Everything else is done by the agents.
+- **Human dependencies:** Parker already has a Render account; the Render plugin must be signed in (`/mcp`) before the M1 deploy, and Parker approves creating paid resources. Parker also creates the Gmail app password, label, and filter (start of M2). Everything else is done by the agents.
 
 ## 4. Approaches considered
 
