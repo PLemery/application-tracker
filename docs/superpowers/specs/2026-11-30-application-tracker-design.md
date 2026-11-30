@@ -1,7 +1,7 @@
 # Application Tracker — Design
 
 **Date:** 2026-11-30
-**Status:** draft, awaiting approval
+**Status:** approved by Parker on 2026-11-30
 **Companion:** [README.md](../../../README.md) holds the product description, schema, API list, and feature details. This doc records *why* and *what was decided*, and points to the README for the details instead of repeating them.
 
 ---
