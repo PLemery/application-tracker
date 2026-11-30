@@ -101,7 +101,8 @@ To override the dev defaults locally, put `APP_*` settings (`APP_JWT_SECRET`, `A
 ## Database schema
 
 ```
-users            (id, email, password_hash, timezone, created_at)
+users            (id, email, password_hash, timezone,
+                  is_demo, created_at)                   -- is_demo: the public demo account
 
 companies        (id, user_id, name, domain, website)
                  UNIQUE (user_id, name)
@@ -114,14 +115,16 @@ applications     (id, user_id, company_id, resume_id, title, job_url,
                   salary_currency, salary_period,        -- USD / YEAR, HOUR
                   notes, description_snapshot,
                   posting_closed_at,                     -- set by the liveness check
-                  applied_at, last_status_change_at, updated_at)
+                  applied_at, last_status_change_at, updated_at,
+                  version)                               -- optimistic locking
                  UNIQUE (user_id, job_url)
 
 status_history   (id, application_id, old_status, new_status,
                   occurred_at,                           -- when it really happened (stats use this)
                   recorded_at,                           -- when the row was written
                   changed_by,                            -- MANUAL | EMAIL | SCHEDULER | EXTENSION
-                  is_correction, reverted_by_id,         -- fixes and undo, without editing old rows
+                  is_correction, is_undo,                -- fixes and undo, without editing old rows;
+                  reverted_by_id,                        -- an undo row is marked is_undo
                   inbound_email_id)                      -- which email caused it, if any
 
 interviews       (id, application_id, scheduled_at, type, notes)
