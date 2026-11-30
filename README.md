@@ -80,6 +80,24 @@ The service layer enforces this as a state machine. Any request for a move not i
 
 ---
 
+## Run locally
+
+**Prerequisites:** Docker (OrbStack works). You don't need to install Java: the Gradle toolchain downloads JDK 25 on the first build.
+
+```bash
+./gradlew bootRun   # starts Postgres 17 automatically via compose.yaml, then the app
+```
+
+Open http://localhost:8080.
+
+```bash
+./gradlew test      # runs the tests against a throwaway Postgres 17 (Testcontainers)
+```
+
+Local settings can go in a git-ignored `.env` file; `.env.example` lists the variable names.
+
+---
+
 ## Database schema
 
 ```

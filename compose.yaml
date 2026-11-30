@@ -1,0 +1,9 @@
+services:
+  postgres:
+    image: 'postgres:17'
+    environment:
+      - 'POSTGRES_DB=tracker'
+      - 'POSTGRES_PASSWORD=tracker'
+      - 'POSTGRES_USER=tracker'
+    ports:
+      - '5432'
