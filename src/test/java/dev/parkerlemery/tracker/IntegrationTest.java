@@ -11,6 +11,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
+import dev.parkerlemery.tracker.support.ApiAuth;
 import dev.parkerlemery.tracker.support.TestUsers;
 
 /**
@@ -22,7 +23,7 @@ import dev.parkerlemery.tracker.support.TestUsers;
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
 @SpringBootTest
-@Import({ TestcontainersConfiguration.class, TestUsers.class })
+@Import({ TestcontainersConfiguration.class, TestUsers.class, ApiAuth.class })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 public @interface IntegrationTest {
