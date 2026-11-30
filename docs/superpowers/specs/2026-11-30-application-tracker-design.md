@@ -75,7 +75,10 @@ Marked **(Parker)** when Parker decided it, **(Claude)** when it's my call that 
 ### Front end
 - **Thymeleaf + htmx, served by the same app** (Claude, accepted with approach A).
 - **Pages in M1:** login/register, applications list (filter by status, search, sort), application detail (fields, allowed-transition buttons, history timeline, interviews, contacts, notes), add/edit form, dashboard (funnel, callback rate per resume, response time, weekly chart), resumes list.
-- **Styling:** a small classless or utility CSS approach (e.g. Pico.css) plus a little custom CSS, no build step (Claude). It must look clean and professional because it's on a resume, but not elaborate.
+- **Styling:** Pico.css plus a small custom stylesheet, no build step (Claude). It must look clean and professional because it's on a resume, but not elaborate.
+- **Charts:** Chart.js for the dashboard (funnel, weekly applications). The page embeds the numbers as JSON, and Chart.js draws them (Claude).
+- **No CDNs:** htmx, Pico.css and Chart.js files are committed under `static/` (or pulled in as WebJars), so the app has no runtime dependency on outside servers (Claude).
+- **Design pass:** before the M1 deploy, run a UI review and polish pass with the `impeccable` skill (Claude).
 
 ### Auth and security
 - **Two security filter chains** (Claude): session + form login + CSRF for web pages; stateless JWT bearer auth for `/api/v1/**`.
