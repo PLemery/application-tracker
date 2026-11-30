@@ -46,11 +46,12 @@ The service layer enforces this as a state machine. Any request for a move not i
 ## Architecture
 
 ```
-  Browser / front end            Gmail (label "job-apps")
-        │   HTTP + JWT                 │  IMAP poll
-        ▼                              ▼
+  Browser (web UI)      API clients (Swagger, extension)      Gmail (label "job-apps")
+     │ session login        │ JWT                                │ IMAP poll
+     ▼                      ▼                                    ▼
   Spring Boot app
-   ├── Controllers   → receive requests (/applications, /stats, /import, /inbox)
+   ├── Web pages     → Thymeleaf + htmx (/applications, /dashboard, /inbox)
+   ├── REST API      → JSON under /api/v1 (/applications, /stats, /import, /inbox)
    ├── Services      → business rules (state machine; status change also writes history)
    ├── Repositories  → SQL to Postgres
    ├── Importers     → fill in job details from a URL
@@ -64,18 +65,18 @@ The service layer enforces this as a state machine. Any request for a move not i
 ### Tech stack
 | Area | Choice |
 |---|---|
-| Language / framework | Java 21, Spring Boot 3 |
-| Database | PostgreSQL (Docker locally) |
-| Data access | Spring Data JPA or JdbcTemplate |
+| Language / framework | Java 25 (LTS), Spring Boot 4, Gradle (wrapper included) |
+| Database | PostgreSQL (Docker locally, managed Postgres in production) |
+| Data access | Spring Data JPA for CRUD, plain SQL (`JdbcClient`) for analytics queries |
 | Migrations | Flyway |
-| Auth | Spring Security + JWT |
+| Auth | Spring Security: session login for the web UI, JWT for the REST API (two security filter chains) |
+| Front end | Thymeleaf + htmx, served by the same Spring app |
 | HTML parsing | Jsoup |
-| Email in | Jakarta Mail / Spring Integration Mail (IMAP) |
-| Email out | Spring Mail |
-| Testing | JUnit 5, MockMvc, Testcontainers (real Postgres in tests), GreenMail (fake mail server in tests) |
+| Email in | Jakarta Mail (IMAP) |
+| Email out | Spring Mail (SMTP) |
+| Testing | JUnit 5, MockMvc, Testcontainers (real Postgres in tests), GreenMail (fake mail server), WireMock (fake job board APIs) |
 | Docs | springdoc-openapi (Swagger UI) |
-| DevOps | Docker Compose, GitHub Actions CI |
-| Front end (later) | React or Thymeleaf |
+| DevOps | Docker (OrbStack locally), Docker Compose, GitHub Actions CI, Render hosting |
 
 ---
 
@@ -124,6 +125,8 @@ inbound_emails   (id, user_id, message_id, from_address, subject, received_at,
 ---
 
 ## API (draft)
+
+All routes below live under `/api/v1` and use JWT. The web pages call the same service layer directly.
 
 ```
 POST   /auth/register
@@ -326,18 +329,14 @@ If the app ever runs on more than one instance, add ShedLock so each job runs on
 
 ## Build plan
 
-| Phase | Scope | Done when |
-|---|---|---|
-| **1. Foundation** | Spring Boot project, Docker Compose Postgres, Flyway, Testcontainers set up, register/login with JWT | Can log in and get a token, CI runs tests |
-| **2. Core CRUD** | Applications + companies, status state machine, filter and search the list | Can track applications through the API; bad transitions return 409 |
-| **3. History + stats** | `status_history` with `changed_by`, funnel / resume / response-time / weekly endpoints | Dashboard numbers are correct |
-| **4. URL import** | Greenhouse, Lever, Ashby APIs, JSON-LD, meta fallback, SSRF-safe client | Pasting a Greenhouse link fills the form |
-| **5. Scheduler** | Stage-specific reminders, auto-ghost, posting liveness, weekly digest | Stale applications get reminders and end up GHOSTED on their own |
-| **6. Email ingestion** | IMAP reader, matcher, rule classifier, `/inbox` review queue | A real rejection email updates the status without my input |
-| **7. Front end + deploy** | Simple UI (list, form, inbox, dashboard), Swagger docs, hosted demo | Live link on resume |
-| **8. Stretch** | Browser extension, LLM classifier/extraction, board watcher, ICS feed, resume suggestion | — |
+Usable first, then automate. Milestone 1 gets a live, usable app on my resume as early as possible, and each later milestone ships to the same live site.
 
-Phases 6 and 7 can swap if I want a live link sooner.
+| Milestone | Scope | Done when |
+|---|---|---|
+| **1. Usable + live** | Project setup (Gradle, Docker Compose Postgres, Flyway, Testcontainers, CI); register/login (session for UI, JWT for API); applications, companies, resumes, interviews, contacts; status state machine + `status_history`; search; stats endpoints; web UI (list, detail, add/edit, dashboard); Swagger; Dockerfile; deploy to Render | I'm tracking my real applications on the live site, and the link is on my resume |
+| **2. Smart input + scheduler** | URL import (Greenhouse, Lever, Ashby APIs, JSON-LD, meta tags, SSRF-safe client); outbound email; scheduler (stage-specific reminders, "did you apply?", auto-ghost, posting liveness, interview prep, weekly digest) | Pasting a Greenhouse link fills the form, and stale applications get reminders and end up GHOSTED on their own |
+| **3. Email ingestion** | IMAP reader, matcher, rule classifier, confirmation-email handling, backfill, `/inbox` review queue | A real rejection email updates the status without my input |
+| **4. Stretch** | Browser extension, LLM classifier/extraction, board watcher, ICS feed, resume suggestion, resume file uploads | — |
 
 ---
 
