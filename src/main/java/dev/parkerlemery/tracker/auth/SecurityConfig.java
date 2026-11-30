@@ -17,12 +17,20 @@ import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
+import org.springframework.security.web.header.writers.StaticHeadersWriter;
+import org.springframework.security.web.savedrequest.HttpSessionRequestCache;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import dev.parkerlemery.tracker.common.AppProperties;
 
 /**
  * Filter chains. Order 1 is reserved for the jobs endpoints (Task 17); order 2 is the stateless
- * JWT API; order 3 is the web UI (a placeholder here, replaced in Task 5).
+ * JWT API; order 3 is the web UI.
  */
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
@@ -41,18 +49,51 @@ class SecurityConfig {
 		return http.build();
 	}
 
-	/** Placeholder web chain; Task 5 replaces it with the real form login. */
+	/** Applied to every web page; Swagger UI needs inline scripts and styles, so it is exempt. */
+	static final String CONTENT_SECURITY_POLICY = "default-src 'self'; img-src 'self' data:; style-src 'self'; "
+			+ "script-src 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'";
+
+	/** The server-rendered UI: session cookie, form login, CSRF on. */
 	@Bean
 	@Order(3)
 	SecurityFilterChain webChain(HttpSecurity http) throws Exception {
 		http
 			.authorizeHttpRequests(auth -> auth
-				.requestMatchers("/actuator/health", "/actuator/health/**", "/swagger-ui/**", "/v3/api-docs/**",
-						"/swagger-ui.html")
+				.requestMatchers("/login", "/register", "/css/**", "/js/**", "/vendor/**", "/favicon.ico",
+						"/actuator/health", "/actuator/health/**", "/swagger-ui.html", "/swagger-ui/**",
+						"/v3/api-docs/**", "/error")
 				.permitAll()
 				.anyRequest().authenticated())
-			.formLogin(Customizer.withDefaults());
+			.formLogin(form -> form
+				.loginPage("/login")
+				.usernameParameter("email")
+				.defaultSuccessUrl("/applications")
+				.failureUrl("/login?error"))
+			.logout(logout -> logout.logoutUrl("/logout").logoutSuccessUrl("/login?logout"))
+			.requestCache(cache -> cache.requestCache(pageRequestCache()))
+			.exceptionHandling(ex -> ex.authenticationEntryPoint(new HtmxAwareEntryPoint("/login")))
+			.headers(headers -> headers
+				.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
+						new NegatedRequestMatcher(swaggerPaths()),
+						new StaticHeadersWriter("Content-Security-Policy", CONTENT_SECURITY_POLICY)))
+				.referrerPolicy(referrer -> referrer.policy(ReferrerPolicy.SAME_ORIGIN)));
 		return http.build();
+	}
+
+	private static RequestMatcher swaggerPaths() {
+		PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
+		return new OrRequestMatcher(paths.matcher("/swagger-ui/**"), paths.matcher("/swagger-ui.html"),
+				paths.matcher("/v3/api-docs/**"));
+	}
+
+	/**
+	 * Remembers the page a signed-out user asked for so login can return there, but never an htmx
+	 * request: its URL may serve a fragment, which must not become the post-login landing page.
+	 */
+	private static HttpSessionRequestCache pageRequestCache() {
+		HttpSessionRequestCache cache = new HttpSessionRequestCache();
+		cache.setRequestMatcher(request -> "GET".equals(request.getMethod()) && !HtmxAwareEntryPoint.isHtmx(request));
+		return cache;
 	}
 
 	/** Fails startup when {@code app.jwt.secret} is not Base64 of at least 32 bytes. */

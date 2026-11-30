@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{layout :: head('Sign in')}"></head>
+<body>
+<main class="container app-auth">
+  <article>
+    <header>
+      <h1>Sign in</h1>
+    </header>
+    <p class="app-flash-error" role="alert" th:if="${loginError}" th:text="${loginError}">Invalid email or password.</p>
+    <p class="app-flash-message" role="status" th:if="${loggedOut}">You have been signed out.</p>
+    <form th:action="@{/login}" method="post">
+      <label for="email">Email</label>
+      <input type="email" id="email" name="email" autocomplete="username" required autofocus>
+      <label for="password">Password</label>
+      <input type="password" id="password" name="password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>
+    </form>
+    <footer>
+      <p th:if="${registrationEnabled}">No account yet? <a th:href="@{/register}">Create one</a>.</p>
+      <p class="app-muted">Free hosting: the first load can take up to a minute.</p>
+    </footer>
+  </article>
+</main>
+</body>
+</html>

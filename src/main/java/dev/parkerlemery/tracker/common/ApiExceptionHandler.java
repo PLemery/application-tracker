@@ -3,6 +3,8 @@ package dev.parkerlemery.tracker.common;
 import java.util.List;
 import java.util.Map;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
@@ -11,6 +13,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.LockedException;
 import org.springframework.security.core.AuthenticationException;
@@ -32,6 +35,13 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	static final String OPTIMISTIC_LOCK_DETAIL = "This application was changed elsewhere. Reload and try again.";
+
+	/** Same wording as the login page, so both clients tell the user how long to wait. */
+	static final String LOCKED_DETAIL = "Too many attempts. Try again in 15 minutes.";
+
+	static final String UNEXPECTED_DETAIL = "Something went wrong on our side. Please try again.";
+
+	private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
 	@ExceptionHandler
 	ProblemDetail handle(NotFoundException ex) {
@@ -55,14 +65,28 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	@ExceptionHandler
 	ProblemDetail handle(LockedException ex) {
-		return ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS,
-				"Too many failed sign-in attempts. Try again later.");
+		return ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, LOCKED_DETAIL);
 	}
 
 	@ExceptionHandler
 	ProblemDetail handle(AuthenticationException ex) {
 		String detail = ex instanceof BadCredentialsException ? "Invalid email or password." : "Authentication required.";
 		return ProblemDetail.forStatusAndDetail(HttpStatus.UNAUTHORIZED, detail);
+	}
+
+	@ExceptionHandler
+	ProblemDetail handle(AccessDeniedException ex) {
+		return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, "Access denied.");
+	}
+
+	/**
+	 * Last resort for anything not mapped above (Spring MVC's own exceptions are matched more
+	 * specifically by the superclass). Logs the full exception; the client sees no internals.
+	 */
+	@ExceptionHandler(Exception.class)
+	ProblemDetail handleUnexpected(Exception ex) {
+		log.error("Unhandled exception in API request", ex);
+		return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, UNEXPECTED_DETAIL);
 	}
 
 	@Override

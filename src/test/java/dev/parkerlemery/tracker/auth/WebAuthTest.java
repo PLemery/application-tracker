@@ -1,0 +1,348 @@
+package dev.parkerlemery.tracker.auth;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+
+import java.util.UUID;
+
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.test.web.servlet.assertj.MvcTestResult;
+
+import dev.parkerlemery.tracker.IntegrationTest;
+import dev.parkerlemery.tracker.support.TestUsers;
+
+@IntegrationTest
+class WebAuthTest {
+
+	static final String CSP = "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+			+ "object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'";
+
+	static final String LOCKED_MESSAGE = "Too many attempts. Try again in 15 minutes.";
+
+	@Autowired
+	MockMvcTester mvc;
+
+	@Autowired
+	TestUsers testUsers;
+
+	private MvcTestResult formLogin(String email, String password, MockHttpSession session) {
+		var request = mvc.post().uri("/login").param("email", email).param("password", password).with(csrf());
+		if (session != null) {
+			request = request.session(session);
+		}
+		return request.exchange();
+	}
+
+	private MvcTestResult apiLogin(String email, String password) {
+		return mvc.post().uri("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+			.content("{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}").exchange();
+	}
+
+	private static MockHttpSession sessionOf(MvcTestResult result) {
+		return (MockHttpSession) result.getRequest().getSession(false);
+	}
+
+	private MockHttpSession loggedInSession(TestUsers.TestUser user) {
+		MvcTestResult login = formLogin(user.email(), user.password(), null);
+		assertThat(login).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications");
+		return sessionOf(login);
+	}
+
+	private static String redirectOf(MvcTestResult result) {
+		return result.getResponse().getRedirectedUrl();
+	}
+
+	@Test
+	void loginPageRendersWithWakeNotice() {
+		MvcTestResult page = mvc.get().uri("/login").exchange();
+		assertThat(page).hasStatusOk();
+		assertThat(page).bodyText()
+			.contains("Free hosting: the first load can take up to a minute.")
+			.contains("name=\"email\"")
+			.contains("name=\"password\"")
+			.contains("name=\"_csrf\"")
+			.contains("/vendor/pico-2.1.1.min.css")
+			.contains("/vendor/htmx-2.0.11.min.js")
+			.contains("/css/app.css")
+			.contains("/js/app.js")
+			.contains("name=\"htmx-config\"")
+			.contains("includeIndicatorStyles")
+			.contains("name=\"_csrf_header\"")
+			.doesNotContain("<script>")
+			.doesNotContain("style=\"");
+	}
+
+	@Test
+	void staticAssetsArePublic() {
+		assertThat(mvc.get().uri("/vendor/htmx-2.0.11.min.js")).hasStatusOk();
+		assertThat(mvc.get().uri("/vendor/pico-2.1.1.min.css")).hasStatusOk();
+		assertThat(mvc.get().uri("/vendor/chart-4.6.2.umd.min.js")).hasStatusOk();
+		assertThat(mvc.get().uri("/css/app.css")).hasStatusOk();
+		assertThat(mvc.get().uri("/js/app.js")).hasStatusOk();
+	}
+
+	@Test
+	void formLoginSuccessRedirectsToApplications() {
+		TestUsers.TestUser user = testUsers.create();
+		assertThat(formLogin(user.email(), user.password(), null)).hasStatus(HttpStatus.FOUND)
+			.hasRedirectedUrl("/applications");
+	}
+
+	@Test
+	void formLoginWithoutCsrfIsRejected() {
+		TestUsers.TestUser user = testUsers.create();
+		assertThat(mvc.post().uri("/login").param("email", user.email()).param("password", user.password()))
+			.hasStatus(HttpStatus.FORBIDDEN);
+	}
+
+	@Test
+	void wrongPasswordRedirectsToLoginErrorWithMessage() {
+		TestUsers.TestUser user = testUsers.create();
+		MvcTestResult login = formLogin(user.email(), "wrong-password", null);
+		assertThat(login).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/login?error");
+		MvcTestResult page = mvc.get().uri("/login?error").session(sessionOf(login)).exchange();
+		assertThat(page).hasStatusOk();
+		assertThat(page).bodyText().contains("Invalid email or password.").doesNotContain(LOCKED_MESSAGE);
+	}
+
+	@Test
+	void unauthenticatedPageRedirectsToLogin() {
+		MvcTestResult result = mvc.get().uri("/applications").exchange();
+		assertThat(result).hasStatus(HttpStatus.FOUND);
+		assertThat(redirectOf(result)).endsWith("/login");
+	}
+
+	@Test
+	void unauthenticatedHtmxRequestGets401WithHxRedirect() throws Exception {
+		MvcTestResult result = mvc.get().uri("/applications").header("HX-Request", "true").exchange();
+		assertThat(result).hasStatus(HttpStatus.UNAUTHORIZED).hasHeader("HX-Redirect", "/login");
+		assertThat(result.getResponse().getContentAsString()).doesNotContain("<form");
+	}
+
+	@Test
+	void rootRedirectsToApplicationsWhenLoggedIn() {
+		MockHttpSession session = loggedInSession(testUsers.create());
+		assertThat(mvc.get().uri("/").session(session)).hasStatus(HttpStatus.FOUND)
+			.hasRedirectedUrl("/applications");
+	}
+
+	@Test
+	void logoutRedirectsToLoginWithMessage() {
+		MockHttpSession session = loggedInSession(testUsers.create());
+		MvcTestResult logout = mvc.post().uri("/logout").with(csrf()).session(session).exchange();
+		assertThat(logout).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/login?logout");
+		assertThat(mvc.get().uri("/login?logout")).bodyText().contains("You have been signed out.");
+	}
+
+	@Test
+	void layoutNavShowsUserEmailLinksAndLogoutForm() {
+		TestUsers.TestUser user = testUsers.create();
+		MockHttpSession session = loggedInSession(user);
+		MvcTestResult page = mvc.get().uri("/test-support/layout").session(session).exchange();
+		assertThat(page).hasStatusOk();
+		assertThat(page).bodyText()
+			.contains(user.email())
+			.contains("href=\"/applications\"")
+			.contains("href=\"/dashboard\"")
+			.contains("href=\"/resumes\"")
+			.contains("href=\"/swagger-ui.html\"")
+			.contains("action=\"/logout\"")
+			.contains("name=\"_csrf\"")
+			.contains("Probe flash message")
+			.contains("Probe flash error");
+	}
+
+	@Test
+	void sixthAttemptIsLockedEvenWithCorrectPassword() {
+		TestUsers.TestUser user = testUsers.create();
+		for (int i = 0; i < 5; i++) {
+			assertThat(formLogin(user.email(), "wrong-password", null)).hasRedirectedUrl("/login?error");
+		}
+		MvcTestResult locked = formLogin(user.email(), user.password(), null);
+		assertThat(locked).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/login?error");
+		MvcTestResult page = mvc.get().uri("/login?error").session(sessionOf(locked)).exchange();
+		assertThat(page).bodyText().contains(LOCKED_MESSAGE);
+	}
+
+	@Test
+	void apiLoginIsLockedAfterFiveFailures() {
+		TestUsers.TestUser user = testUsers.create();
+		for (int i = 0; i < 5; i++) {
+			assertThat(apiLogin(user.email(), "wrong-password")).hasStatus(HttpStatus.UNAUTHORIZED);
+		}
+		MvcTestResult locked = apiLogin(user.email(), user.password());
+		assertThat(locked).hasStatus(HttpStatus.TOO_MANY_REQUESTS)
+			.hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(locked).bodyJson().extractingPath("$.detail").isEqualTo(LOCKED_MESSAGE);
+	}
+
+	@Test
+	void failuresOnFormAndApiCountTogether() {
+		TestUsers.TestUser user = testUsers.create();
+		for (int i = 0; i < 3; i++) {
+			formLogin(user.email(), "wrong-password", null);
+		}
+		apiLogin(user.email(), "wrong-password");
+		apiLogin(user.email().toUpperCase(), "wrong-password");
+		assertThat(apiLogin(user.email(), user.password())).hasStatus(HttpStatus.TOO_MANY_REQUESTS);
+	}
+
+	@Test
+	void successfulLoginResetsFailureCount() {
+		TestUsers.TestUser user = testUsers.create();
+		for (int i = 0; i < 4; i++) {
+			apiLogin(user.email(), "wrong-password");
+		}
+		assertThat(apiLogin(user.email(), user.password())).hasStatusOk();
+		for (int i = 0; i < 4; i++) {
+			apiLogin(user.email(), "wrong-password");
+		}
+		assertThat(apiLogin(user.email(), user.password())).hasStatusOk();
+	}
+
+	@Test
+	void hundredBytePasswordIs401OnApi() {
+		TestUsers.TestUser user = testUsers.create();
+		MvcTestResult result = apiLogin(user.email(), "x".repeat(100));
+		assertThat(result).hasStatus(HttpStatus.UNAUTHORIZED).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		MvcTestResult unknown = apiLogin("nobody-" + UUID.randomUUID() + "@test.local", "x".repeat(100));
+		assertThat(unknown).hasStatus(HttpStatus.UNAUTHORIZED);
+	}
+
+	@Test
+	void hundredBytePasswordIsLoginErrorOnForm() {
+		TestUsers.TestUser user = testUsers.create();
+		assertThat(formLogin(user.email(), "x".repeat(100), null)).hasStatus(HttpStatus.FOUND)
+			.hasRedirectedUrl("/login?error");
+		assertThat(formLogin("nobody-" + UUID.randomUUID() + "@test.local", "x".repeat(100), null))
+			.hasStatus(HttpStatus.FOUND)
+			.hasRedirectedUrl("/login?error");
+	}
+
+	@Test
+	void cspHeaderOnPagesButNotOnSwagger() {
+		MvcTestResult login = mvc.get().uri("/login").exchange();
+		assertThat(login).hasHeader("Content-Security-Policy", CSP).hasHeader("Referrer-Policy", "same-origin");
+		MvcTestResult swagger = mvc.get().uri("/swagger-ui/index.html").exchange();
+		assertThat(swagger).hasStatusOk().doesNotContainHeader("Content-Security-Policy");
+		assertThat(mvc.get().uri("/v3/api-docs")).doesNotContainHeader("Content-Security-Policy");
+	}
+
+	@Test
+	void registerPageRendersTimezoneChoices() {
+		MvcTestResult page = mvc.get().uri("/register").exchange();
+		assertThat(page).hasStatusOk();
+		assertThat(page).bodyText()
+			.contains("name=\"email\"")
+			.contains("name=\"password\"")
+			.contains("name=\"timezone\"")
+			.contains("name=\"otherTimezone\"")
+			.contains("America/Chicago")
+			.contains("America/Los_Angeles")
+			.containsPattern("<option[^>]*value=\"America/New_York\"[^>]*selected");
+	}
+
+	@Test
+	void registerPageCreatesUserAndLogsIn() {
+		String email = "web-" + UUID.randomUUID() + "@test.local";
+		MvcTestResult form = mvc.get().uri("/register").exchange();
+		MockHttpSession session = sessionOf(form);
+		String sessionIdBefore = session.getId();
+
+		MvcTestResult result = mvc.post().uri("/register").session(session).with(csrf())
+			.param("email", email).param("password", "long-enough-pw").param("timezone", "America/Chicago")
+			.exchange();
+		assertThat(result).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications");
+
+		MockHttpSession after = sessionOf(result);
+		assertThat(after.getId()).isNotEqualTo(sessionIdBefore);
+		SecurityContext saved = (SecurityContext) after
+			.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+		assertThat(saved).isNotNull();
+		assertThat(saved.getAuthentication().getName()).isEqualTo(email);
+
+		// The follow-up request with only the session is authenticated: not redirected to /login.
+		// (/applications itself is built in Task 13; until then an authenticated request gets 404.)
+		MvcTestResult followUp = mvc.get().uri("/").session(after).exchange();
+		assertThat(followUp).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications");
+		MvcTestResult applications = mvc.get().uri("/applications").session(after).exchange();
+		assertThat(applications.getResponse().getStatus()).isIn(200, 404);
+		assertThat(mvc.get().uri("/test-support/layout").session(after)).hasStatusOk().bodyText().contains(email);
+	}
+
+	@Test
+	void registerWithOtherTimezoneUsesTheTextField() {
+		String email = "web-" + UUID.randomUUID() + "@test.local";
+		MvcTestResult result = mvc.post().uri("/register").with(csrf())
+			.param("email", email).param("password", "long-enough-pw").param("timezone", "OTHER")
+			.param("otherTimezone", "Europe/Berlin")
+			.exchange();
+		assertThat(result).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications");
+	}
+
+	@Test
+	void registerWithShortPasswordShowsErrorAndKeepsEmail() {
+		String email = "web-" + UUID.randomUUID() + "@test.local";
+		MvcTestResult result = mvc.post().uri("/register").with(csrf())
+			.param("email", email).param("password", "short").param("timezone", "America/Denver")
+			.exchange();
+		assertThat(result).hasStatusOk();
+		assertThat(result).bodyText()
+			.contains("Password must be at least 10 characters")
+			.contains("value=\"" + email + "\"")
+			.containsPattern("<option[^>]*value=\"America/Denver\"[^>]*selected")
+			.doesNotContain("value=\"short\"");
+	}
+
+	@Test
+	void registerWithExistingEmailShowsError() {
+		TestUsers.TestUser user = testUsers.create();
+		MvcTestResult result = mvc.post().uri("/register").with(csrf())
+			.param("email", user.email()).param("password", "long-enough-pw").param("timezone", "America/New_York")
+			.exchange();
+		assertThat(result).hasStatusOk();
+		assertThat(result).bodyText().contains("An account with this email already exists");
+	}
+
+	@Test
+	void registerEscapesUserInput() {
+		MvcTestResult result = mvc.post().uri("/register").with(csrf())
+			.param("email", "<script>alert(1)</script>").param("password", "short").param("timezone", "OTHER")
+			.param("otherTimezone", "<b>x</b>")
+			.exchange();
+		assertThat(result).hasStatusOk();
+		assertThat(result).bodyText().doesNotContain("<script>alert(1)</script>").doesNotContain("<b>x</b>");
+	}
+
+	@Test
+	void registerWithoutCsrfIsRejected() {
+		assertThat(mvc.post().uri("/register").param("email", "web-" + UUID.randomUUID() + "@test.local")
+			.param("password", "long-enough-pw")).hasStatus(HttpStatus.FORBIDDEN);
+	}
+
+	@Nested
+	@TestPropertySource(properties = "app.registration.enabled=false")
+	class RegistrationDisabled {
+
+		@Test
+		void registerReturns404WhenDisabled() {
+			assertThat(mvc.get().uri("/register")).hasStatus(HttpStatus.NOT_FOUND);
+			assertThat(mvc.post().uri("/register").with(csrf())
+				.param("email", "web-" + UUID.randomUUID() + "@test.local")
+				.param("password", "long-enough-pw")
+				.param("timezone", "America/New_York")).hasStatus(HttpStatus.NOT_FOUND);
+			assertThat(mvc.get().uri("/login")).bodyText().doesNotContain("href=\"/register\"");
+		}
+
+	}
+
+}

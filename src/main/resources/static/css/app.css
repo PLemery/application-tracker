@@ -1,0 +1,51 @@
+/* App styles on top of Pico. Loaded from 'self' (CSP: no inline styles). */
+
+.app-nav-user {
+  color: var(--pico-muted-color);
+}
+
+.app-logout {
+  margin: 0;
+}
+
+.app-logout button {
+  margin: 0;
+  padding: 0.25rem 0.75rem;
+}
+
+.app-auth {
+  max-width: 28rem;
+  padding-top: 2rem;
+}
+
+.app-muted {
+  color: var(--pico-muted-color);
+  font-size: 0.875rem;
+}
+
+.app-flash-message,
+.app-flash-error {
+  padding: 0.75rem 1rem;
+  border-radius: var(--pico-border-radius);
+}
+
+.app-flash-message {
+  background: var(--pico-ins-color);
+  color: var(--pico-primary-inverse);
+}
+
+.app-flash-error {
+  background: var(--pico-del-color);
+  color: var(--pico-primary-inverse);
+}
+
+/* htmx indicators (htmx's own inline indicator styles are disabled for the CSP). */
+.htmx-indicator {
+  opacity: 0;
+  transition: opacity 200ms ease-in;
+}
+
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+  opacity: 1;
+}

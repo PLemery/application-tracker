@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.LockedException;
 
@@ -46,6 +47,20 @@ class ApiExceptionHandlerTest {
 	void lockedBecomes429() {
 		ProblemDetail pd = handler.handle(new LockedException("locked"));
 		assertThat(pd.getStatus()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS.value());
+	}
+
+	@Test
+	void unexpectedExceptionBecomesGeneric500WithoutInternals() {
+		ProblemDetail pd = handler.handleUnexpected(new IllegalStateException("secret internal detail: SELECT * FROM users"));
+		assertThat(pd.getStatus()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR.value());
+		assertThat(pd.getDetail()).isEqualTo("Something went wrong on our side. Please try again.");
+		assertThat(String.valueOf(pd.getProperties())).doesNotContain("secret");
+	}
+
+	@Test
+	void accessDeniedBecomes403() {
+		ProblemDetail pd = handler.handle(new AccessDeniedException("nope"));
+		assertThat(pd.getStatus()).isEqualTo(HttpStatus.FORBIDDEN.value());
 	}
 
 	@Test
