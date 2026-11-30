@@ -64,7 +64,7 @@ Marked **(Parker)** when Parker decided it, **(Claude)** when it's my call that 
 
 ### Stack and structure
 - **Java 25 + Spring Boot 4 + Gradle wrapper (Kotlin DSL)** — Boot 4 (Parker), the rest (Claude).
-- **Single Spring Boot app, single Gradle module**, packaged by feature, not by layer (Claude). For example: `auth`, `application`, `company`, `resume`, `interview`, `contact`, `stats`, `importer` (M2), `scheduler` (M2), `mail` (M2–M3), `ingest` (M3), `web` (shared UI bits), `common`. Inside each feature: controller(s), service, repository, entities, DTOs.
+- **Single Spring Boot app, single Gradle module**, packaged by feature, not by layer (Claude). For example: `auth`, `application`, `company`, `resume`, `interview`, `contact`, `stats`, `ingest` (M2), `mail` (M2–M3), `importer` (M3), `scheduler` (M3), `web` (shared UI bits), `common`. Inside each feature: controller(s), service, repository, entities, DTOs.
 - **Data access:** Spring Data JPA for CRUD; `JdbcClient` with hand-written SQL for analytics (funnel, conversion, response time, weekly), because those queries use `FILTER`, window functions, and `date_trunc` and read better as SQL (Claude).
 - **Migrations:** Flyway, one migration per schema change, never edited after merge (Claude).
 - **Schema:** as in the README "Database schema" section, including `changed_by` on `status_history`, `found_via`, salary currency/period, `notes`, `last_status_change_at`, the uniqueness constraints, and `users.timezone`. M1 creates every table except `reminders` and `inbound_emails` (added in their milestones).
@@ -113,7 +113,7 @@ Marked **(Parker)** when Parker decided it, **(Claude)** when it's my call that 
 - **TDD** for services and endpoints (superpowers process).
 - **Testcontainers Postgres** for every repository/integration test, one shared container per test run for speed. No H2, no mocked repositories for persistence logic.
 - **MockMvc** for API and page controllers, including security (unauthenticated, wrong user, CSRF).
-- **WireMock** for job board APIs (M2), **GreenMail** for SMTP/IMAP (M2–M3).
+- **WireMock** for job board APIs (M3), **GreenMail** for SMTP/IMAP (M2–M3).
 - **CI:** GitHub Actions runs the full test suite on every push and PR to `main`.
 
 ### Deployment
