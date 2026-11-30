@@ -16,7 +16,7 @@
 - Java toolchain **25**, auto-downloaded via `org.gradle.toolchains.foojay-resolver-convention` **1.0.0** in `settings.gradle.kts`. Spring Boot **4.2.0**, Gradle wrapper **9.9.3**.
 - PostgreSQL **17** everywhere: `compose.yaml`, Testcontainers (`postgres:17`), Neon.
 - Boot 4 specifics: Jackson 3 (`tools.jackson.*`), Spring Security 7 (lambda DSL only; `AntPathRequestMatcher` is gone, so use string patterns or `PathPatternRequestMatcher`), Testcontainers 2 (`org.testcontainers.postgresql.PostgreSQLContainer`).
-- **No H2 and no mocked repositories.** Every test touching the database uses `@IntegrationTest` (Task 1), which uses a real Postgres via Testcontainers. Tests create their own users with unique emails and never truncate tables.
+- **No H2 and no mocked repositories.** Every test touching the database uses `@IntegrationTest` (Task 1), which uses a real Postgres via Testcontainers. Tests create their own users with unique emails and never truncate tables. `@Nested` classes with `@TestPropertySource` create extra Spring contexts (and containers); use them only where a test needs a different property value.
 - **Per-user isolation:** every query on user-owned data filters by user id. Another user's resource returns **404** from the API and the pages, never 403.
 - **Controllers never receive JPA entities.** Services return records (views). `spring.jpa.open-in-view=false`.
 - **Status changes go only through `ApplicationStatusService`** (Task 9). `PUT`/edit never changes status.
@@ -26,7 +26,7 @@
 - **Front-end libraries are committed**, never loaded from a CDN: `src/main/resources/static/vendor/htmx-2.0.11.min.js`, `vendor/pico-2.1.1.min.css`, `vendor/chart-4.6.2.umd.min.js`.
 - **Secrets only from environment variables.** `.env` is git-ignored; `.env.example` lists names only. The `prod` profile has no defaults for secrets, so startup fails if one is missing.
 - **Flyway:** never edit a migration after its task is committed; add a new `V{n}__*.sql`.
-- **Branch:** all M1 work on `m1-usable-live`; one PR into `main` at the end (Task 20). Commit after every task with a conventional message (`feat:`, `test:`, `chore:`, `docs:`).
+- **Branch:** all M1 work on `m1-usable-live`; one PR into `main` at the end (Task 21). Commit after every task with a conventional message (`feat:`, `test:`, `chore:`, `docs:`).
 - **Config properties** (bound by `AppProperties`, Task 3): `app.default-timezone` (default `America/New_York`), `app.registration.enabled`, `app.jwt.secret` (≥ 32 bytes after Base64 decoding), `app.jwt.ttl` (default `PT2H`), `app.jobs.token`, `app.demo.enabled`, `app.demo.email` (default `demo@example.com`), `app.demo.password`.
 
 ## Review Focus
@@ -136,7 +136,7 @@ class ApplicationTrackerApplicationTests {
 
 - [ ] **Step 5: Run it.** `./gradlew test --tests '*ApplicationTrackerApplicationTests'`. Expected: FAIL, because `IntegrationTest` doesn't exist and health is behind security (401 or 302).
 
-- [ ] **Step 6: Create `IntegrationTest` and a temporary `SecurityConfig`**
+- [ ] **Step 6: Create `IntegrationTest` and a temporary `auth/SecurityConfig.java`**
 
 The temporary `SecurityConfig` permits `/actuator/health` and keeps the default form login for everything else. Task 4 replaces it.
 
@@ -266,7 +266,7 @@ CREATE TABLE applications (
   status text NOT NULL CHECK (status IN ('SAVED','APPLIED','OA','INTERVIEW','OFFER','REJECTED','GHOSTED','WITHDRAWN')),
   salary_min integer CHECK (salary_min >= 0),
   salary_max integer CHECK (salary_max >= 0),
-  salary_currency char(3),
+  salary_currency text CHECK (salary_currency ~ '^[A-Z]{3}$'),
   salary_period text CHECK (salary_period IN ('YEAR','HOUR')),
   notes text,
   description_snapshot text,
@@ -335,7 +335,7 @@ Apply the same status CHECK list to `old_status` (nullable) and `new_status`.
 - Produces: `NotFoundException(String resource)` (message `"<resource> not found"`), `ConflictException(String message)`, `BadRequestException(String message)`, all unchecked.
 - Produces: `UserService.register(String email, String rawPassword, String timezone) -> User`, which:
   - trims and lowercases the email;
-  - requires a password of 10–128 characters, else `BadRequestException`;
+  - requires a password of at least 10 characters and **at most 72 UTF-8 bytes** (BCrypt's limit; Spring Security 7 throws above it), else `BadRequestException`;
   - uses `app.default-timezone` when `timezone` is blank;
   - throws `BadRequestException` for an invalid zone;
   - throws `EmailAlreadyRegisteredException extends ConflictException` for a duplicate.
@@ -361,6 +361,7 @@ class UserServiceTest {
     }
     @Test void rejectsDuplicateEmailIgnoringCase() { /* register x@y.com, then X@Y.com -> EmailAlreadyRegisteredException */ }
     @Test void rejectsShortPassword() { /* "short" -> BadRequestException */ }
+    @Test void rejectsPasswordOver72Bytes() { /* 40 x "é" (80 bytes) -> BadRequestException, not a 500 */ }
     @Test void rejectsUnknownTimezone() { /* "Mars/Olympus" -> BadRequestException */ }
     @Test void userDetailsLookupIgnoresCase() { /* loadUserByUsername("PARKER@...") returns principal with same id */ }
 }
@@ -389,9 +390,9 @@ class UserServiceTest {
 - Consumes: `UserService`, `AppUserDetailsService`, `AppProperties`, `Clock`.
 - Produces: `JwtService.issue(AppUserPrincipal user) -> String`. HS256, `sub` = user id as a string, claim `email`, `exp` = now + `app.jwt.ttl`. Also `JwtService.ttl() -> Duration`.
 - Produces: `SecurityConfig` filter chains:
-  - `@Order(2) apiChain`: `securityMatcher("/api/**")`, stateless, CSRF disabled, `oauth2ResourceServer(jwt)`, `/api/v1/auth/**` permitted, everything else authenticated.
-  - `@Order(3) webChain`: placeholder in this task (permit `/actuator/health`, `/swagger-ui/**`, `/v3/api-docs/**`, `/swagger-ui.html`; everything else authenticated with default form login). Task 5 replaces it.
-  - Order 1 is reserved for Task 16.
+  - `@Order(2) apiChain`: `securityMatcher("/api/**")`, stateless, CSRF disabled, `oauth2ResourceServer(jwt)`, only `/api/v1/auth/register` and `/api/v1/auth/login` permitted (**not** `/api/v1/auth/**`, which would expose `/me`), everything else authenticated.
+  - `@Order(3) webChain`: placeholder in this task (permit `/actuator/health`, `/actuator/health/**`, `/swagger-ui/**`, `/v3/api-docs/**`, `/swagger-ui.html`; everything else authenticated with default form login). Task 5 replaces it.
+  - Order 1 is reserved for Task 17.
 - Produces: `JwtDecoder` / `JwtEncoder` beans from `app.jwt.secret`. Fail at startup if the decoded key is shorter than 32 bytes.
 - Produces: `@CurrentUserId long userId` controller parameter, resolved from an `AppUserPrincipal` principal (web) or a `Jwt` principal (`Long.parseLong(jwt.getSubject())`).
 - Produces: `ApiExceptionHandler` (`@RestControllerAdvice(annotations = RestController.class)`, `@Order(Ordered.HIGHEST_PRECEDENCE)`), mapping to `ProblemDetail`:
@@ -399,9 +400,12 @@ class UserServiceTest {
   - `ConflictException` → 409
   - `BadRequestException`, `MethodArgumentNotValidException`, `HttpMessageNotReadableException` → 400. Field errors go in an `errors` property: `[{field, message}]`.
   - `ObjectOptimisticLockingFailureException` → 409 with detail `"This application was changed elsewhere. Reload and try again."`
+  - `LockedException` → 429; other `AuthenticationException` (e.g. `BadCredentialsException`) → 401.
+  - `MethodArgumentTypeMismatchException` and `HandlerMethodValidationException` (used by `@Min`/`@Max` on request params) → 400.
+  - Implement it by extending `ResponseEntityExceptionHandler`, so Spring MVC's built-in exceptions already come out as `ProblemDetail`.
 - Produces endpoints:
   - `POST /api/v1/auth/register {email, password, timezone?}` → 201 `{id, email}`. When `app.registration.enabled=false`: 403 ProblemDetail, title `"Registration is disabled"`.
-  - `POST /api/v1/auth/login {email, password}` → 200 `{accessToken, tokenType: "Bearer", expiresIn}` (expiresIn in seconds). Bad credentials → 401 ProblemDetail. Login authenticates through the `AuthenticationManager` so Task 5's lockout applies.
+  - `POST /api/v1/auth/login {email, password}` → 200 `{accessToken, tokenType: "Bearer", expiresIn}` (expiresIn in seconds). Bad credentials → 401 ProblemDetail. Login authenticates through the `AuthenticationManager` obtained from `AuthenticationConfiguration.getAuthenticationManager()` (**not** a hand-built `ProviderManager`), so authentication events are published and Task 5's lockout applies.
 - Produces: `OpenApiConfig` with title "Application Tracker API" and an HTTP bearer security scheme `bearerAuth` applied globally.
 - Produces (test): `ApiAuth.bearer(TestUser u) -> RequestPostProcessor`, which adds `Authorization: Bearer <JwtService.issue(...)>`.
 
@@ -435,6 +439,7 @@ Add `GET /api/v1/auth/me` → `{id, email}` in `AuthApiController` (it's used by
 class ApiExceptionHandlerTest {  // plain unit test of the advice
     @Test void notFoundBecomes404ProblemDetail() { /* handler.handle(new NotFoundException("Application")) -> status 404, detail "Application not found" */ }
     @Test void optimisticLockBecomes409() { /* ... */ }
+    @Test void lockedBecomes429() {}
 }
 ```
 
@@ -457,7 +462,7 @@ class ApiExceptionHandlerTest {  // plain unit test of the advice
   - Form login at `/login` (`usernameParameter("email")`), success → `/applications`, failure → `/login?error`.
   - Logout via `POST /logout` → `/login?logout`.
   - CSRF on (default session repository).
-  - Permitted: `/login`, `/register`, `/css/**`, `/js/**`, `/vendor/**`, `/favicon.ico`, `/actuator/health`, `/swagger-ui.html`, `/swagger-ui/**`, `/v3/api-docs/**`, `/error`. Everything else authenticated.
+  - Permitted: `/login`, `/register`, `/css/**`, `/js/**`, `/vendor/**`, `/favicon.ico`, `/actuator/health`, `/actuator/health/**`, `/swagger-ui.html`, `/swagger-ui/**`, `/v3/api-docs/**`, `/error`. Everything else authenticated.
   - `exceptionHandling.authenticationEntryPoint(new HtmxAwareEntryPoint("/login"))`.
 - Produces: `HtmxAwareEntryPoint`. If the request has `HX-Request: true`, respond **401** with header `HX-Redirect: /login`. Otherwise redirect to `/login`.
 - Produces: headers on `webChain`:
@@ -466,15 +471,16 @@ class ApiExceptionHandlerTest {  // plain unit test of the advice
 - Produces: `LoginAttemptService` (uses `Clock`, in-memory `ConcurrentHashMap`):
   - `isLocked(String email) -> boolean`, `recordFailure(String email)`, `recordSuccess(String email)`.
   - Rule: **5 failures within 15 minutes lock the email for 15 minutes**. Keys are lowercased.
+- Modifies: `ApiExceptionHandler` only if Task 4 missed the `LockedException` → 429 mapping.
 - Produces: `AuthEventsListener`. On `AuthenticationFailureBadCredentialsEvent` → `recordFailure`; on `AuthenticationSuccessEvent` → `recordSuccess`. `AppUserDetailsService` sets `locked = loginAttemptService.isLocked(email)`, so a locked account fails with "Too many attempts. Try again in 15 minutes." on both the form and the API (a `LockedException` maps to 429 in the API).
 - Produces: `layout.html` fragments used by every page:
   - `layout :: head(title)`: loads Pico, `app.css`, htmx, `app.js`; `<meta name="htmx-config" content='{"includeIndicatorStyles":false}'>`; a CSRF `<meta name="_csrf">` and `<meta name="_csrf_header">`.
   - `layout :: nav`: links to Applications, Dashboard, Resumes, API docs; the user's email; a logout form.
   - `layout :: flash`: shows the `message` / `error` flash attributes.
-- Produces: `app.js`. On `htmx:configRequest`, add the CSRF header from the meta tags. This is the only custom JS needed in M1, besides Task 15's charts.
+- Produces: `app.js`. On `htmx:configRequest`, add the CSRF header from the meta tags. This is the only custom JS needed in M1, besides Task 16's charts.
 - Produces pages:
   - `GET /login` shows the email/password form, the `?error` / `?logout` / locked messages, and the free-host wake-up notice ("Free hosting: the first load can take up to a minute.").
-  - `GET /register` and `POST /register`: email, password, timezone (select of common US zones plus "Other" text field; default `America/New_York`). On success, log in and redirect to `/applications`. When registration is disabled, `GET`/`POST` return 404.
+  - `GET /register` and `POST /register`: email, password, timezone (select of common US zones plus "Other" text field; default `America/New_York`). On success, log in (authenticate, change the session id, and save the context with `HttpSessionSecurityContextRepository.saveContext(...)`, because setting `SecurityContextHolder` alone isn't persisted in Security 7), then redirect to `/applications`. When registration is disabled, `GET`/`POST` return 404.
   - `GET /` → redirect `/applications`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -498,7 +504,8 @@ class WebAuthTest {
     }
     @Test void sixthAttemptIsLockedEvenWithCorrectPassword() { /* 5 wrong, then right -> /login?error, locked message shown */ }
     @Test void cspHeaderOnPagesButNotOnSwagger() { /* /login has Content-Security-Policy; /swagger-ui/index.html does not */ }
-    @Test void registerPageCreatesUserAndLogsIn() {}
+    @Test void registerPageCreatesUserAndLogsIn() { /* follow-up GET /applications with the returned session -> 200 */ }
+    @Test void apiLoginIsLockedAfterFiveFailures() { /* 5 bad API logins, then correct one -> 429 */ }
     @Test void registerReturns404WhenDisabled() { /* @Nested + @TestPropertySource */ }
 }
 ```
@@ -519,7 +526,7 @@ class WebAuthTest {
 
 **Interfaces:**
 - Produces: `CompanyService`:
-  - `findOrCreate(long userId, String name) -> Company` (trims and collapses inner whitespace; matches case-insensitively; returns the existing row; safe under a race by catching the unique violation and re-reading)
+  - `findOrCreate(long userId, String name) -> Company` (trims and collapses inner whitespace; matches case-insensitively; returns the existing row). It runs inside the caller's transaction, so it must not rely on catching a unique violation (Postgres aborts the transaction). Use native `INSERT INTO companies (user_id, name) VALUES (?, ?) ON CONFLICT (user_id, lower(name)) DO NOTHING`, then select the row by `user_id` and `lower(name)`.
   - `list(long userId) -> List<CompanyView>` (alphabetical)
   - `get(long userId, long companyId) -> CompanyView`
   - `update(long userId, long companyId, CompanyUpdate update) -> CompanyView` (renaming to another existing name throws `ConflictException("A company named X already exists")`)
@@ -556,11 +563,13 @@ class CompanyServiceTest {
     }
     @Test void renameToExistingNameIsConflict() {}
     @Test void otherUsersCompanyIsNotFound() { /* get(other.id(), company) -> NotFoundException */ }
+    @Test void findOrCreateInsideOuterTransactionDoesNotAbortIt() { /* in TransactionTemplate: findOrCreate twice for the same name, then another query succeeds */ }
 }
 
 @IntegrationTest
 class CompanyApiTest {
     @Test void contactCrudRoundTrip() {}
+    @Test void otherUsersCompanyIs404ForGetPutAndContactList() {}
     @Test void cannotAddContactToAnotherUsersCompany() { /* POST -> 404, no row inserted */ }
     @Test void cannotEditOrDeleteAnotherUsersContact() { /* PUT/DELETE -> 404, row unchanged */ }
     @Test void invalidContactEmailIs400WithFieldError() { /* errors[0].field == "email" */ }
@@ -629,6 +638,7 @@ class CompanyApiTest {
     - A duplicate `job_url` → `ConflictException("You already have an application for this job URL")`.
     - Salary min > max → `BadRequestException`.
     - Currency is uppercased.
+    - **Blank optional strings become null** (job URL, location, notes, and so on), so two applications without a job URL don't collide on `UNIQUE (user_id, job_url)`.
   - `get(long userId, long id) -> ApplicationDetails`
   - `update(long userId, long id, UpdateApplicationCommand cmd) -> ApplicationDetails` (a changed company name re-runs `findOrCreate`)
   - `delete(long userId, long id)`
@@ -660,6 +670,7 @@ class JobApplicationServiceTest {
     @Test void createInTheFutureIsRejected() { /* now + 2 minutes -> BadRequestException */ }
     @Test void reusesCompanyIgnoringCase() {}
     @Test void duplicateJobUrlIsConflict() {}
+    @Test void twoApplicationsWithBlankJobUrlAreAllowed() { /* jobUrl "" twice -> both saved with job_url NULL */ }
     @Test void otherUsersResumeIdIsNotFoundAndNothingIsSaved() { /* NotFoundException; count unchanged */ }
 }
 
@@ -786,7 +797,7 @@ class StatusApiTest {
   - `ApplicationSort { RECENT_ACTIVITY, APPLIED_DATE, COMPANY }`. Default is `RECENT_ACTIVITY`.
     - RECENT_ACTIVITY: `last_status_change_at DESC, id DESC`
     - APPLIED_DATE: `applied_at DESC NULLS LAST, id DESC`
-    - COMPANY: `lower(c.name) ASC, a.created_at DESC`
+    - COMPANY: `lower(c.name) ASC, a.created_at DESC, a.id DESC`
   - `record ApplicationSearch(Set<ApplicationStatus> statuses, String q, ApplicationSort sort, int page, int size)`. Size defaults to 25 and is clamped to 1..100; page ≥ 0.
   - `record ApplicationSummary(long id, String companyName, String title, ApplicationStatus status, String location, Instant appliedAt, Instant lastStatusChangeAt, String resumeLabel)`
   - `record ApplicationPage(List<ApplicationSummary> items, int page, int size, long total)`
@@ -951,30 +962,72 @@ In `StatsApiTest`, add `weeksOutOfRangeIs400` and `endpointsReturnJson` (shape c
 
 ---
 
-### Task 14: Application detail page, add/edit forms, status controls
+### Task 14: Add, edit and delete forms
 
 **Files:**
-- Create: `applications/ApplicationForm.java`, `templates/applications/detail.html`, `templates/applications/form.html`
+- Create: `applications/ApplicationForm.java`, `common/PageFormAdvice.java`, `templates/applications/form.html`, `templates/applications/detail.html` (minimal: header fields only; Task 15 fills it in)
 - Modify: `applications/ApplicationPageController.java`, `static/css/app.css`
-- Test: `applications/ApplicationDetailPageTest.java`, `applications/ApplicationFormPageTest.java`
+- Test: `applications/ApplicationFormPageTest.java`
 
 **Interfaces:**
-- Consumes: `JobApplicationService`, `ApplicationStatusService`, `StatusTransitions`, `InterviewService`, `ContactService`, `CompanyService.list`, `ResumeService.list`.
+- Consumes: `JobApplicationService`, `CompanyService.list`, `ResumeService.list`, `UserService.timezoneOf`, `Clock`.
+- Produces: `PageFormAdvice` (`@ControllerAdvice(annotations = Controller.class)`) with an `@InitBinder` registering `StringTrimmerEditor(true)`, so blank form fields bind as null.
 - Produces: `ApplicationForm`, a mutable form bean with Bean Validation, matching `CreateApplicationCommand` plus `String statusDate`.
   - `statusDate` uses ISO `yyyy-MM-dd` and is interpreted in the user's zone.
   - **Today → now. A past date → 12:00 noon local time. A future date → field error "Can't be in the future".**
-  - Method `toCreateCommand(ZoneId zone, Clock clock)`, plus `toUpdateCommand()`.
+  - Methods `toCreateCommand(ZoneId zone, Clock clock)` and `toUpdateCommand()`.
 - Routes:
   - `GET /applications/new`: form with a company `<datalist>` of existing companies, resume select, starting status select (all statuses, default SAVED) and "Status date" (default today).
   - `POST /applications`: on success redirect to `/applications/{id}` with flash "Application added". On validation or conflict errors, re-render the form with field errors; a duplicate job URL shows as an error on the `jobUrl` field.
-  - `GET /applications/{id}`: detail page.
   - `GET /applications/{id}/edit` and `POST /applications/{id}`: edit; same form without the status fields.
-  - `POST /applications/{id}/delete`: uses `hx-confirm="Delete this application and its history? This can't be undone."`, then redirects to `/applications` with flash "Application deleted".
-  - `POST /applications/{id}/status`, form fields `status`, `expectedStatus`, optional `statusDate`.
+  - `POST /applications/{id}/delete`:
+    - The delete button uses `hx-post` + `hx-confirm="Delete this application and its history? This can't be undone."`.
+    - When `HX-Request` is present, respond 200 with header `HX-Redirect: /applications`. Otherwise 302 to `/applications`. Flash "Application deleted" either way.
+- The minimal `detail.html` shows company, title, status and the Edit/Delete buttons, so redirects land somewhere real.
+
+- [ ] **Step 1: Write the failing tests**
+
+```java
+@IntegrationTest
+class ApplicationFormPageTest {
+    @Test void createWithStatusDateTodayIsNotRejectedAsFuture() {
+        // POST /applications statusDate=<today in NY> initialStatus=APPLIED -> 302 to /applications/{id}
+    }
+    @Test void pastStatusDateBecomesNoonLocal() { /* 2026-10-01 -> appliedAt == 2026-10-01T16:00:00Z (EDT) */ }
+    @Test void futureStatusDateShowsFieldError() {}
+    @Test void duplicateJobUrlShowsFieldErrorNot500() {}
+    @Test void doubleSubmitOfSameJobUrlCreatesOneApplication() { /* POST twice -> 1 row, second shows the error */ }
+    @Test void twoApplicationsWithEmptyJobUrlFieldAreAllowed() { /* jobUrl= twice -> 2 rows */ }
+    @Test void otherUsersResumeIdInFormIs404() {}
+    @Test void editDoesNotChangeStatus() {}
+    @Test void htmxDeleteReturnsHxRedirect() { /* HX-Request: true -> 200, HX-Redirect "/applications", row gone */ }
+}
+```
+
+- [ ] **Step 2: Run them.** Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run them.** Expected: PASS.
+- [ ] **Step 5: Commit** with `feat: add, edit, and delete application forms`.
+
+---
+
+### Task 15: Detail page, status panel, timeline, interviews, contacts
+
+**Files:**
+- Modify: `templates/applications/detail.html`, `applications/ApplicationPageController.java`, `static/css/app.css`
+- Test: `applications/ApplicationDetailPageTest.java`
+
+**Interfaces:**
+- Consumes: `JobApplicationService`, `ApplicationStatusService`, `StatusTransitions`, `InterviewService`, `ContactService`, `ApplicationForm`'s date rule (Task 14; reuse it, don't copy it).
+- Routes:
+  - `GET /applications/{id}`: full detail page.
+  - `POST /applications/{id}/status`, fields `status`, `expectedStatus`, optional `statusDate`.
   - `POST /applications/{id}/status/undo`.
   - `POST /applications/{id}/status/correct`, fields `status` and optional `statusDate`.
   - All three status routes: when `HX-Request` is present, return the fragment `applications/detail :: status-panel`, with any error shown inside the panel. Otherwise redirect to the detail page with a flash.
-  - `POST /applications/{id}/interviews`, `POST /interviews/{id}/delete`, `POST /companies/{companyId}/contacts`, `POST /contacts/{id}/delete`: redirect back to the detail page.
+  - `POST /applications/{id}/interviews` and `POST /interviews/{id}/delete` (hidden field `applicationId`).
+  - `POST /companies/{companyId}/contacts` and `POST /contacts/{id}/delete`, both with hidden field `applicationId`. The owner check uses the company/contact, never `applicationId` alone.
+  - All four redirect to `/applications/{applicationId}`.
 - Detail page layout:
   - **Header:** company, title, a status badge, external job link (`rel="noopener noreferrer" target="_blank"`), Edit and Delete.
   - **Status panel** (fragment `status-panel`):
@@ -990,18 +1043,6 @@ In `StatsApiTest`, add `weeksOutOfRangeIs400` and `endpointsReturnJson` (shape c
 
 ```java
 @IntegrationTest
-class ApplicationFormPageTest {
-    @Test void createWithStatusDateTodayIsNotRejectedAsFuture() {
-        // POST /applications statusDate=<today in NY> initialStatus=APPLIED -> 302 to /applications/{id}
-    }
-    @Test void pastStatusDateBecomesNoonLocal() { /* 2026-10-01 -> appliedAt == 2026-10-01T16:00:00Z (EDT) */ }
-    @Test void futureStatusDateShowsFieldError() {}
-    @Test void duplicateJobUrlShowsFieldErrorNot500() {}
-    @Test void doubleSubmitOfSameJobUrlCreatesOneApplication() { /* POST twice -> 1 row, second shows the error */ }
-    @Test void otherUsersResumeIdInFormIs404() {}
-}
-
-@IntegrationTest
 class ApplicationDetailPageTest {
     @Test void showsOnlyAllowedTransitionButtons() { /* APPLIED -> buttons OA, INTERVIEW, OFFER, REJECTED, GHOSTED, WITHDRAWN; no SAVED */ }
     @Test void htmxStatusChangeReturnsStatusPanelFragment() {}
@@ -1010,18 +1051,20 @@ class ApplicationDetailPageTest {
     @Test void otherUsersApplicationIs404Page() {}
     @Test void statusPostWithoutCsrfIs403() {}
     @Test void notesWithHtmlAreEscapedAndNewlinesKept() {}
+    @Test void addContactRedirectsBackToApplication() {}
+    @Test void cannotAddInterviewOrContactForAnotherUser() { /* 404, nothing inserted */ }
 }
 ```
 
 - [ ] **Step 2: Run them.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run them.** Expected: PASS. Full suite green.
-- [ ] **Step 5: Manual check** with `bootRun`, going add → change status → undo → fix status → add interview → delete. Status changes update without a full reload, and the console shows no CSP errors.
-- [ ] **Step 6: Commit** with `feat: application detail, forms, and status controls`.
+- [ ] **Step 5: Manual check** with `bootRun`, going add → change status → undo → fix status → add interview → add contact → delete. Status changes update without a full reload, and the console shows no CSP errors.
+- [ ] **Step 6: Commit** with `feat: application detail page with status controls, timeline, interviews, contacts`.
 
 ---
 
-### Task 15: Dashboard and resumes pages
+### Task 16: Dashboard and resumes pages
 
 **Files:**
 - Create: `stats/DashboardPageController.java`, `templates/dashboard.html`, `resumes/ResumePageController.java`, `templates/resumes.html`, `static/js/dashboard.js`
@@ -1038,7 +1081,7 @@ class ApplicationDetailPageTest {
   - **Upcoming interviews:** the next 5, linked to their applications.
   - **Empty state** when applied = 0: "Add your first application to see stats".
 - Chart data is rendered as `<div id="dashboard-charts" th:data-funnel="${funnelJson}" th:data-weekly="${weeklyJson}">`. JSON comes from the `JsonMapper`, with `<canvas>` children. `dashboard.js` (loaded only on this page, `defer`) reads `dataset`, calls `JSON.parse`, and draws with Chart.js. **No inline scripts.**
-- Produces: `GET /resumes` lists resumes with application counts and an add form (label, link). `POST /resumes` and `POST /resumes/{id}/delete` (with `hx-confirm`) redirect back with a flash. A duplicate label shows a form error.
+- Produces: `GET /resumes` lists resumes with application counts and an add form (label, link). `POST /resumes` redirects back with a flash; a duplicate label shows a form error. `POST /resumes/{id}/delete` uses `hx-post` + `hx-confirm` and returns `HX-Redirect: /resumes` for htmx requests (302 otherwise), the same pattern as Task 14's delete.
 
 - [ ] **Step 1: Write the failing tests**
   - `dashboardShowsCardsFromStats`: fixture of 2 applied and 1 responded → contains "50%".
@@ -1054,7 +1097,7 @@ class ApplicationDetailPageTest {
 
 ---
 
-### Task 16: Triggered background jobs
+### Task 17: Triggered background jobs
 
 **Files:**
 - Create: `src/main/resources/db/migration/V2__job_runs.sql`, `jobs/TriggeredJob.java`, `jobs/JobRunResult.java`, `jobs/JobRunRepository.java`, `jobs/JobRunner.java`, `jobs/JobTokenFilter.java`, `jobs/JobTriggerController.java`, `jobs/JobAlreadyRunningException.java`, `.github/workflows/jobs.yml`
@@ -1078,13 +1121,13 @@ CREATE UNIQUE INDEX job_runs_one_running_uq ON job_runs (job_name) WHERE status 
 CREATE INDEX job_runs_name_started_idx ON job_runs (job_name, started_at DESC);
 ```
 
-- Produces: `interface TriggeredJob { String name(); int run(); }`. Each job is a Spring bean; `run()` returns the number of items processed. Later milestones add jobs only by adding beans.
+- Produces: `interface TriggeredJob { String name(); int run(); }`. Each job is a Spring bean; `run()` returns the number of items processed. Later milestones add jobs only by adding beans. **The local `@Scheduled` profile from the design is deferred to M2**, when there's a job worth running locally (the email check). M1 jobs are triggered manually with curl when needed.
 - Produces: `record JobRunResult(String job, String status, int itemsProcessed, long durationMs)`.
 - Produces: `JobRunner.run(String name) -> JobRunResult`. Steps:
   1. Unknown name → `NotFoundException("Job")`.
   2. Mark `RUNNING` rows of this job older than 30 minutes as `FAILED` with error `"abandoned"`.
   3. Insert a `RUNNING` row. A unique violation → `JobAlreadyRunningException extends ConflictException`.
-  4. Run the job **outside** that insert's transaction.
+  4. Run the job **outside** that insert's transaction. `JobRunner` itself is **not** `@Transactional`; the insert and each status update use their own `TransactionTemplate`, so a FAILED update isn't rolled back with the failing job.
   5. Update the row to `SUCCEEDED` with `items_processed`, or to `FAILED` with the exception message (truncated to 2000 chars), then rethrow.
 - Produces: `JobRunRepository.lastSuccess(String name) -> Optional<Instant>` (finished_at of the latest SUCCEEDED run), for later catch-up jobs.
 - Produces: `internalChain`:
@@ -1097,7 +1140,7 @@ CREATE INDEX job_runs_name_started_idx ON job_runs (job_name, started_at DESC);
   - 500 when the job threw (status FAILED is recorded), so the GitHub Action run shows as failed
 - Produces: `.github/workflows/jobs.yml`:
   - Triggers: `schedule: - cron: "0 8 * * *"` (daily ~3–4 am Eastern), and `workflow_dispatch` with input `job` (default `demo-reset`).
-  - One job step, guarded by `if: ${{ vars.APP_URL != '' }}`:
+  - One job step, guarded by `if: ${{ vars.APP_URL != '' }}`, with `env: JOB: ${{ inputs.job || 'demo-reset' }}`:
     `curl --fail-with-body --retry 5 --retry-delay 20 --retry-all-errors --max-time 120 -X POST -H "X-Job-Token: ${{ secrets.JOBS_TOKEN }}" "${{ vars.APP_URL }}/internal/jobs/${JOB}"`
   - The schedule calls `demo-reset`. Add a comment noting M2 adds a `*/30 * * * *` email-check entry.
 
@@ -1117,7 +1160,7 @@ CREATE INDEX job_runs_name_started_idx ON job_runs (job_name, started_at DESC);
 
 ---
 
-### Task 17: Demo account
+### Task 18: Demo account
 
 **Files:**
 - Create: `demo/DemoDataService.java`, `demo/DemoResetJob.java`, `demo/DemoAccountInitializer.java`
@@ -1128,7 +1171,7 @@ CREATE INDEX job_runs_name_started_idx ON job_runs (job_name, started_at DESC);
 - Consumes: `UserService.createDemoUser`, `JobApplicationService`, `ApplicationStatusService`, `ResumeService`, `InterviewService`, `ContactService`, `Clock`, `TriggeredJob`.
 - Produces: `DemoDataService.reset() -> int`. In one transaction it:
   1. Finds the demo user (creating it if missing).
-  2. Deletes its applications, companies and resumes (cascades cover the rest).
+  2. Deletes its applications, then companies and resumes, with **bulk JPQL/SQL deletes in that order**, then calls `entityManager.clear()`. Not entity-by-entity `remove()`, because Hibernate flushes inserts before deletes and the re-seeded names would hit the unique indexes.
   3. Re-seeds and returns the number of applications created.
 - Seed content (fictional companies and people only):
   - 2 resumes ("Backend v1", "Backend v2"), 8 companies, **24 applications** spread over the last 10 weeks relative to `Clock`.
@@ -1154,7 +1197,7 @@ CREATE INDEX job_runs_name_started_idx ON job_runs (job_name, started_at DESC);
 
 ---
 
-### Task 18: Container, Render config, production profile, docs
+### Task 19: Container, Render config, production profile, docs
 
 **Files:**
 - Create: `Dockerfile`, `.dockerignore`, `render.yaml`, `src/main/resources/application-prod.yml`, `docs/deploy.md`
@@ -1205,7 +1248,7 @@ CREATE INDEX job_runs_name_started_idx ON job_runs (job_name, started_at DESC);
 
 ---
 
-### Task 19: Design pass (orchestrator runs this, not a subagent)
+### Task 20: Design pass (orchestrator runs this, not a subagent)
 
 - [ ] **Step 1: Seed and run.** Run the app locally with `APP_DEMO_ENABLED=true`.
 - [ ] **Step 2: Critique.** Invoke the `impeccable` skill for a critique and polish of `/login`, `/applications`, the detail page, `/dashboard` and `/resumes`, in light and dark mode and at mobile width (375 px).
@@ -1215,9 +1258,9 @@ CREATE INDEX job_runs_name_started_idx ON job_runs (job_name, started_at DESC);
 
 ---
 
-### Task 20: Milestone review, merge, deploy (orchestrator + Parker)
+### Task 21: Milestone review, merge, deploy (orchestrator + Parker)
 
-- [ ] **Step 1: Send Parker's to-do list early.** When Task 18 starts, send Parker **one** message listing what only they can do, so it's ready by now:
+- [ ] **Step 1: Send Parker's to-do list early.** When Task 19 starts, send Parker **one** message listing what only they can do, so it's ready by now:
   - sign in to the Render plugin (`/mcp`);
   - create the Neon project (`docs/deploy.md` step 1);
   - be available to paste secrets into the Render and GitHub settings pages.
