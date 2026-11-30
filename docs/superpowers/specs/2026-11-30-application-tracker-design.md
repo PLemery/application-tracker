@@ -27,7 +27,7 @@ Quality is more important than speed. Parker explicitly asked for good work over
 
 **Non-goals (for this build)**
 - Multi-tenant SaaS features (billing, teams, admin panel). The app is multi-user *safe* (strict per-user isolation) but built for one real user plus a demo account.
-- A React/SPA front end. Can be added later on top of the REST API.
+- A React/SPA front end. **Noted for later (Parker):** a richer UI (likely React + TypeScript) may be added as a future milestone, especially if Parker targets full-stack roles. Keep the REST API complete and UI-independent so that a new front end needs no backend changes.
 - Mobile app, browser extension, LLM features, resume file uploads (all Milestone 4 / stretch, out of scope for this run).
 - Scraping LinkedIn or Indeed.
 

@@ -339,7 +339,7 @@ Usable first, then automate. Milestone 1 gets a live, usable app on my resume as
 | **1. Usable + live** | Project setup (Gradle, Docker Compose Postgres, Flyway, Testcontainers, CI); register/login (session for UI, JWT for API); applications, companies, resumes, interviews, contacts; status state machine + `status_history`; search; stats endpoints; web UI (list, detail, add/edit, dashboard); Swagger; Dockerfile; deploy to Render | I'm tracking my real applications on the live site, and the link is on my resume |
 | **2. Email ingestion + backfill** | IMAP reader, matcher, rule classifier, confirmation-email handling, backfill of past months, `/inbox` review queue | My past applications show up from my inbox with the right dates, and a real rejection email updates the status without my input |
 | **3. Smart input + scheduler** | URL import (Greenhouse, Lever, Ashby APIs, JSON-LD, meta tags, SSRF-safe client); outbound email; scheduler (stage-specific reminders, "did you apply?", auto-ghost, posting liveness, interview prep, weekly digest) | Pasting a Greenhouse link fills the form, and stale applications get reminders and end up GHOSTED on their own |
-| **4. Stretch** | Browser extension, LLM classifier/extraction, board watcher, ICS feed, resume suggestion, resume file uploads | — |
+| **4. Stretch** | Richer UI (likely React + TypeScript on the same REST API), browser extension, LLM classifier/extraction, board watcher, ICS feed, resume suggestion, resume file uploads | — |
 
 ---
 
