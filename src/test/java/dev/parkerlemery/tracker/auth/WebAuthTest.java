@@ -129,6 +129,29 @@ class WebAuthTest {
 	}
 
 	@Test
+	void expiredSessionHtmxPostGets401WithHxRedirect() throws Exception {
+		// Session gone: the token app.js sends is stale, or none is sent at all.
+		MvcTestResult stale = mvc.post().uri("/applications/1/status").header("HX-Request", "true")
+			.header("X-CSRF-TOKEN", "stale-token").param("status", "APPLIED").exchange();
+		assertThat(stale).hasStatus(HttpStatus.UNAUTHORIZED).hasHeader("HX-Redirect", "/login");
+		assertThat(stale.getResponse().getContentAsString()).doesNotContain("<form");
+
+		MvcTestResult absent = mvc.post().uri("/applications/1/status").header("HX-Request", "true").exchange();
+		assertThat(absent).hasStatus(HttpStatus.UNAUTHORIZED).hasHeader("HX-Redirect", "/login");
+	}
+
+	@Test
+	void badCsrfTokenStays403ForLoggedInHtmxAndForPlainRequests() {
+		MockHttpSession session = loggedInSession(testUsers.create());
+		MvcTestResult loggedIn = mvc.post().uri("/applications/1/status").session(session)
+			.header("HX-Request", "true").header("X-CSRF-TOKEN", "bad-token").exchange();
+		assertThat(loggedIn).hasStatus(HttpStatus.FORBIDDEN).doesNotContainHeader("HX-Redirect");
+
+		MvcTestResult plain = mvc.post().uri("/applications/1/status").param("status", "APPLIED").exchange();
+		assertThat(plain).hasStatus(HttpStatus.FORBIDDEN).doesNotContainHeader("HX-Redirect");
+	}
+
+	@Test
 	void rootRedirectsToApplicationsWhenLoggedIn() {
 		MockHttpSession session = loggedInSession(testUsers.create());
 		assertThat(mvc.get().uri("/").session(session)).hasStatus(HttpStatus.FOUND)

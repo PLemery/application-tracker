@@ -57,6 +57,7 @@ class SecurityConfig {
 	@Bean
 	@Order(3)
 	SecurityFilterChain webChain(HttpSecurity http) throws Exception {
+		HtmxAwareEntryPoint entryPoint = new HtmxAwareEntryPoint("/login");
 		http
 			.authorizeHttpRequests(auth -> auth
 				.requestMatchers("/login", "/register", "/css/**", "/js/**", "/vendor/**", "/favicon.ico",
@@ -71,7 +72,8 @@ class SecurityConfig {
 				.failureUrl("/login?error"))
 			.logout(logout -> logout.logoutUrl("/logout").logoutSuccessUrl("/login?logout"))
 			.requestCache(cache -> cache.requestCache(pageRequestCache()))
-			.exceptionHandling(ex -> ex.authenticationEntryPoint(new HtmxAwareEntryPoint("/login")))
+			.exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint)
+				.accessDeniedHandler(new HtmxAwareAccessDeniedHandler(entryPoint)))
 			.headers(headers -> headers
 				.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
 						new NegatedRequestMatcher(swaggerPaths()),
