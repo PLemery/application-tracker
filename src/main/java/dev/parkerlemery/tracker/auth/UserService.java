@@ -1,6 +1,5 @@
 package dev.parkerlemery.tracker.auth;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.ZoneId;
 import java.util.Locale;
@@ -13,14 +12,10 @@ import org.springframework.transaction.annotation.Transactional;
 import dev.parkerlemery.tracker.common.AppProperties;
 import dev.parkerlemery.tracker.common.BadRequestException;
 import dev.parkerlemery.tracker.common.NotFoundException;
+import dev.parkerlemery.tracker.common.PasswordPolicy;
 
 @Service
 public class UserService {
-
-	static final int MIN_PASSWORD_LENGTH = 10;
-
-	/** BCrypt only uses the first 72 bytes; Spring Security 7 rejects longer inputs. */
-	static final int MAX_PASSWORD_BYTES = 72;
 
 	private final UserRepository users;
 
@@ -80,12 +75,9 @@ public class UserService {
 	}
 
 	private static void validatePassword(String rawPassword) {
-		if (rawPassword == null || rawPassword.length() < MIN_PASSWORD_LENGTH) {
-			throw new BadRequestException("Password must be at least " + MIN_PASSWORD_LENGTH + " characters");
-		}
-		if (rawPassword.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
-			throw new BadRequestException("Password must be at most " + MAX_PASSWORD_BYTES + " bytes");
-		}
+		PasswordPolicy.problem(rawPassword).ifPresent(problem -> {
+			throw new BadRequestException(problem);
+		});
 	}
 
 	private String resolveTimezone(String timezone) {

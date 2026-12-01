@@ -434,3 +434,14 @@ button.app-small {
 .app-resume-link {
   overflow-wrap: anywhere;
 }
+
+.app-demo {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--pico-muted-border-color);
+}
+
+.app-demo h2 {
+  font-size: 1.125rem;
+  margin-bottom: 0.5rem;
+}

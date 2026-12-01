@@ -48,6 +48,44 @@ class AppPropertiesTest {
 	}
 
 	@Test
+	void demoPasswordTooShortForAccountsFailsStartupWhenDemoEnabled() {
+		runner.withPropertyValues("app.demo.enabled=true", "app.demo.password=short-pw").run(ctx -> {
+			assertThat(ctx).hasFailed();
+			assertThat(ctx.getStartupFailure()).rootCause()
+				.hasMessageContaining("app.demo.password is not a valid account password")
+				.hasMessageContaining("Password must be at least 10 characters");
+		});
+	}
+
+	@Test
+	void demoPasswordOverBcryptLimitFailsStartupWhenDemoEnabled() {
+		// 37 characters but 74 UTF-8 bytes: over BCrypt's 72-byte limit.
+		runner.withPropertyValues("app.demo.enabled=true", "app.demo.password=" + "é".repeat(37)).run(ctx -> {
+			assertThat(ctx).hasFailed();
+			assertThat(ctx.getStartupFailure()).rootCause()
+				.hasMessageContaining("app.demo.password is not a valid account password")
+				.hasMessageContaining("Password must be at most 72 bytes");
+		});
+	}
+
+	@Test
+	void blankDemoEmailFailsStartupWhenDemoEnabled() {
+		runner.withPropertyValues("app.demo.enabled=true", "app.demo.password=demo-password", "app.demo.email= ")
+			.run(ctx -> {
+				assertThat(ctx).hasFailed();
+				assertThat(ctx.getStartupFailure()).rootCause()
+					.hasMessageContaining("app.demo.email must be set when app.demo.enabled=true");
+			});
+	}
+
+	@Test
+	void shortDemoPasswordIsFineWhenDemoDisabled() {
+		runner.withPropertyValues("app.demo.enabled=false", "app.demo.password=short").run(ctx -> {
+			assertThat(ctx).hasNotFailed();
+		});
+	}
+
+	@Test
 	void blankDemoPasswordIsFineWhenDemoDisabled() {
 		runner.withPropertyValues("app.demo.enabled=false", "app.demo.password=").run(ctx -> {
 			assertThat(ctx).hasNotFailed();

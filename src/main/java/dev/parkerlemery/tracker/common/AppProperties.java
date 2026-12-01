@@ -24,6 +24,15 @@ public record AppProperties(String defaultTimezone, Registration registration, J
 				throw new IllegalArgumentException(
 						"app.demo.password must be set when app.demo.enabled=true (set APP_DEMO_PASSWORD)");
 			}
+			if (enabled) {
+				PasswordPolicy.problem(password).ifPresent(problem -> {
+					throw new IllegalArgumentException(
+							"app.demo.password is not a valid account password: " + problem + " (set APP_DEMO_PASSWORD)");
+				});
+				if (email == null || email.isBlank()) {
+					throw new IllegalArgumentException("app.demo.email must be set when app.demo.enabled=true");
+				}
+			}
 		}
 
 	}

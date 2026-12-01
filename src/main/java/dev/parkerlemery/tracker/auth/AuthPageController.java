@@ -76,6 +76,12 @@ class AuthPageController {
 			model.addAttribute("loginError", lastFailureWasLockout(request) ? LOCKED_MESSAGE : INVALID_MESSAGE);
 		}
 		model.addAttribute("loggedOut", hasFlag(request, "logout"));
+		AppProperties.Demo demo = properties.demo();
+		if (demo.enabled()) {
+			// A public demo account: showing its configured credentials is the point.
+			model.addAttribute("demoEmail", demo.email().trim());
+			model.addAttribute("demoPassword", demo.password());
+		}
 		return "auth/login";
 	}
 
