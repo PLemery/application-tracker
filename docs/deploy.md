@@ -28,6 +28,7 @@ much slower startup there; the memory figures are the ones that matter for the 5
 
 The JVM flags in the `Dockerfile` (`-XX:MaxRAMPercentage=70 -XX:+UseSerialGC -Xss512k -XX:ReservedCodeCacheSize=64m
 -XX:MaxMetaspaceSize=160m -XX:TieredStopAtLevel=1`) kept usage under the 400 MiB target, so they were not tuned further.
+If you override `JAVA_OPTS`, keep the prod profile (`SPRING_PROFILES_ACTIVE=prod` is set in the image).
 
 ## Before you start
 

@@ -11,18 +11,19 @@ COPY gradle gradle
 RUN chmod +x gradlew && ./gradlew dependencies --no-daemon > /dev/null
 
 COPY src src
-RUN ./gradlew bootJar -x test --no-daemon \
-    && cp "$(ls build/libs/*.jar | grep -v -- '-plain.jar$')" app.jar
+RUN ./gradlew bootJar -x test --no-daemon
 
 # ---- Run stage ----
 FROM eclipse-temurin:25-jre
 WORKDIR /app
 RUN groupadd --system app && useradd --system --gid app --no-create-home app
-COPY --from=build --chown=app:app /workspace/app.jar app.jar
+COPY --from=build --chown=app:app /workspace/build/libs/app.jar app.jar
 USER app
 
 EXPOSE 8080
 
+# The prod profile is set on its own, so overriding JAVA_OPTS can't silently drop it.
+ENV SPRING_PROFILES_ACTIVE=prod
 # Tuned for Render's free instance (512 MB). See docs/deploy.md for the measured footprint.
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=70 -XX:+UseSerialGC -Xss512k -XX:ReservedCodeCacheSize=64m -XX:MaxMetaspaceSize=160m -XX:TieredStopAtLevel=1 -Dspring.profiles.active=prod"
 

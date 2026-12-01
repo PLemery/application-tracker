@@ -45,6 +45,11 @@ dependencies {
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+// Fixed name so the Dockerfile copies a known file.
+tasks.bootJar {
+	archiveFileName = "app.jar"
+}
+
 tasks.withType<Test> {
 	useJUnitPlatform()
 	// Silences "Sharing is only supported for boot loader classes" (CDS + agent-appended classpath).
