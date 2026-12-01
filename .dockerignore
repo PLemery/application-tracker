@@ -1,0 +1,21 @@
+# Only the Gradle wrapper, build scripts and src/ are needed to build the image.
+.git
+.github
+.gradle
+.idea
+.vscode
+.superpowers
+.claude
+build
+bin
+out
+docs
+*.md
+.env
+.env.*
+*.log
+.DS_Store
+compose.yaml
+Dockerfile
+.dockerignore
+render.yaml

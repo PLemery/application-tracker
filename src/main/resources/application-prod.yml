@@ -1,0 +1,28 @@
+# Production (Render + Neon). Activated by -Dspring.profiles.active=prod in the Dockerfile.
+# Secrets have no defaults: startup fails if APP_JWT_SECRET or APP_JOBS_TOKEN is missing.
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 4
+      connection-timeout: 20000
+  docker:
+    compose:
+      enabled: false
+
+server:
+  forward-headers-strategy: framework
+  servlet:
+    session:
+      cookie:
+        secure: true
+
+app:
+  registration:
+    enabled: ${APP_REGISTRATION_ENABLED:false}
+  jwt:
+    secret: ${APP_JWT_SECRET}
+  jobs:
+    token: ${APP_JOBS_TOKEN}
+  demo:
+    enabled: ${APP_DEMO_ENABLED:true}
+    password: ${APP_DEMO_PASSWORD:demo-tracker-2026}

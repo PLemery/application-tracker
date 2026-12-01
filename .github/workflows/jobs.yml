@@ -23,8 +23,11 @@ jobs:
     steps:
       - name: Trigger job
         if: ${{ vars.APP_URL != '' }}
+        # Values reach the script as env vars, never interpolated into its text.
         env:
           JOB: ${{ inputs.job || 'demo-reset' }}
+          TOKEN: ${{ secrets.JOBS_TOKEN }}
+          APP_URL: ${{ vars.APP_URL }}
         # Retries cover the free-tier cold start.
         run: |
-          curl --fail-with-body --retry 5 --retry-delay 20 --retry-all-errors --max-time 120 -X POST -H "X-Job-Token: ${{ secrets.JOBS_TOKEN }}" "${{ vars.APP_URL }}/internal/jobs/${JOB}"
+          curl --fail-with-body --retry 5 --retry-delay 20 --retry-all-errors --max-time 120 -X POST -H "X-Job-Token: $TOKEN" "$APP_URL/internal/jobs/${JOB}"

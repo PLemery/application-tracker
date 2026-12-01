@@ -94,30 +94,46 @@ Open http://localhost:8080.
 ./gradlew test      # runs the tests against a throwaway Postgres 17 (Testcontainers)
 ```
 
-To override the dev defaults locally, put `APP_*` settings (`APP_JWT_SECRET`, `APP_JOBS_TOKEN`, `APP_REGISTRATION_ENABLED`, `APP_DEMO_ENABLED`, `APP_DEMO_PASSWORD`) in a git-ignored `.env` file. Locally the database comes from `compose.yaml`, so the `SPRING_DATASOURCE_*` names in `.env.example` are only needed as real environment variables in production.
+To override the dev defaults locally, put `APP_*` settings (`APP_JWT_SECRET`, `APP_JOBS_TOKEN`, `APP_REGISTRATION_ENABLED`, `APP_DEMO_ENABLED`, `APP_DEMO_PASSWORD`) in a git-ignored `.env` file: copy `.env.example` and uncomment only the lines you need (a blank value overrides the dev default). Locally the database comes from `compose.yaml`, so the `SPRING_DATASOURCE_*` names in `.env.example` are only needed as real environment variables in production.
+
+---
+
+## Live demo
+
+*Coming soon:* the live link and demo login go here once Milestone 1 is deployed (Render free web service + Neon Postgres). The free tier sleeps when idle, so the first load can take up to a minute. Deployment steps: [`docs/deploy.md`](docs/deploy.md).
 
 ---
 
 ## Database schema
 
+Milestone 1 tables, matching the Flyway migrations (`V1__core_schema.sql`, `V2__job_runs.sql`). `inbound_emails` and `reminders` arrive in later milestones.
+
 ```
 users            (id, email, password_hash, timezone,
                   is_demo, created_at)                   -- is_demo: the public demo account
+                 UNIQUE (lower(email))                   -- case-insensitive
 
-companies        (id, user_id, name, domain, website)
-                 UNIQUE (user_id, name)
+companies        (id, user_id, name, domain, website, created_at)
+                 UNIQUE (user_id, lower(name))           -- "Stripe" and " stripe " are one company
 
-resumes          (id, user_id, label, file_url, uploaded_at)
+contacts         (id, company_id, name, email, role, linkedin_url, created_at)
+
+resumes          (id, user_id, label, file_url, created_at)
+                 UNIQUE (user_id, lower(label))
 
 applications     (id, user_id, company_id, resume_id, title, job_url,
-                  location, found_via,                   -- LINKEDIN, REFERRAL, CAREERS_PAGE, ...
+                  location, found_via,                   -- LINKEDIN, INDEED, COMPANY_SITE, REFERRAL,
+                                                         -- RECRUITER, JOB_BOARD, OTHER
                   status, salary_min, salary_max,
                   salary_currency, salary_period,        -- USD / YEAR, HOUR
                   notes, description_snapshot,
                   posting_closed_at,                     -- set by the liveness check
-                  applied_at, last_status_change_at, updated_at,
-                  version)                               -- optimistic locking
+                  applied_at, last_status_change_at,
+                  created_at, updated_at,
+                  version,                               -- optimistic locking
+                  search_vector)                         -- generated tsvector for full-text search
                  UNIQUE (user_id, job_url)
+                 FK (company_id, user_id), FK (resume_id, user_id)   -- can't link another user's rows
 
 status_history   (id, application_id, old_status, new_status,
                   occurred_at,                           -- when it really happened (stats use this)
@@ -125,11 +141,20 @@ status_history   (id, application_id, old_status, new_status,
                   changed_by,                            -- MANUAL | EMAIL | SCHEDULER | EXTENSION
                   is_correction, is_undo,                -- fixes and undo, without editing old rows;
                   reverted_by_id,                        -- an undo row is marked is_undo
-                  inbound_email_id)                      -- which email caused it, if any
+                  inbound_email_id)                      -- which email caused it (FK added in M2)
 
-interviews       (id, application_id, scheduled_at, type, notes)
-contacts         (id, company_id, name, email, role, linkedin_url)
+interviews       (id, application_id, scheduled_at,
+                  type, notes, created_at)               -- PHONE_SCREEN | TECHNICAL | BEHAVIORAL |
+                                                         -- ONSITE | FINAL | OTHER
 
+job_runs         (id, job_name, started_at, finished_at,
+                  status, items_processed, error)        -- RUNNING | SUCCEEDED | FAILED
+                 UNIQUE (job_name) WHERE status = 'RUNNING'   -- one run of a job at a time
+```
+
+Planned for later milestones:
+
+```
 reminders        (id, application_id, kind, remind_at, sent_at)
                  UNIQUE (application_id, kind, remind_at)   -- can't send the same reminder twice
 
