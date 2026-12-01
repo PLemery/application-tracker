@@ -252,11 +252,17 @@ class ApplicationListPageTest {
 	@Test
 	void unknownStatusIsBadRequest() {
 		TestUser u = testUsers.create();
-		assertThat(page(u, "/applications?status=HIRED")).hasStatus(HttpStatus.BAD_REQUEST)
-			.bodyText()
-			.contains("Bad request")
-			.doesNotContain("HIRED")
-			.doesNotContain("MethodArgumentNotValidException");
+		for (String query : new String[] { "status=HIRED", "sort=NEWEST", "status=APPLIED&status=HIRED" }) {
+			assertThat(page(u, "/applications?" + query)).hasStatus(HttpStatus.BAD_REQUEST)
+				.bodyText()
+				.contains("<html")
+				.contains("Bad request")
+				.doesNotContain("HIRED")
+				.doesNotContain("NEWEST")
+				.doesNotContain("java.")
+				.doesNotContain("Failed to convert")
+				.doesNotContain("Exception");
+		}
 	}
 
 	@Test

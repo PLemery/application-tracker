@@ -39,6 +39,8 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	/** Same wording as the login page, so both clients tell the user how long to wait. */
 	static final String LOCKED_DETAIL = "Too many attempts. Try again in 15 minutes.";
 
+	static final String INVALID_VALUE_MESSAGE = "Invalid value.";
+
 	static final String UNEXPECTED_DETAIL = "Something went wrong on our side. Please try again.";
 
 	private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
@@ -112,9 +114,14 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		return handleExceptionInternal(ex, body, headers, HttpStatus.BAD_REQUEST, request);
 	}
 
+	/**
+	 * A binding failure (e.g. an unknown enum in a query parameter) has a conversion message naming
+	 * Java types, so clients get {@value #INVALID_VALUE_MESSAGE} instead.
+	 */
 	private static List<Map<String, String>> fieldErrors(List<FieldError> errors) {
 		return errors.stream()
-			.map(error -> Map.of("field", error.getField(), "message", String.valueOf(error.getDefaultMessage())))
+			.map(error -> Map.of("field", error.getField(), "message",
+					error.isBindingFailure() ? INVALID_VALUE_MESSAGE : String.valueOf(error.getDefaultMessage())))
 			.toList();
 	}
 

@@ -110,16 +110,21 @@ class ApplicationListApiTest {
 	}
 
 	@Test
-	void invalidEnumValuesAreBadRequest() {
+	void invalidEnumValuesAreBadRequestWithoutInternals() throws Exception {
 		TestUser u = testUsers.create();
 
-		assertThat(mvc.get().uri("/api/v1/applications?sort=NEWEST").with(apiAuth.bearer(u)).exchange())
-			.hasStatus(HttpStatus.BAD_REQUEST);
-		assertThat(mvc.get().uri("/api/v1/applications?status=HIRED").with(apiAuth.bearer(u)).exchange())
-			.hasStatus(HttpStatus.BAD_REQUEST)
-			.bodyJson()
-			.extractingPath("$.status")
-			.isEqualTo(400);
+		for (String param : new String[] { "sort=NEWEST", "status=HIRED", "status=APPLIED&status=HIRED" }) {
+			String field = param.startsWith("sort") ? "sort" : "status";
+			var result = mvc.get().uri("/api/v1/applications?" + param).with(apiAuth.bearer(u)).exchange();
+			assertThat(result).hasStatus(HttpStatus.BAD_REQUEST).bodyJson().satisfies(json -> {
+				assertThat(json).extractingPath("$.status").isEqualTo(400);
+				assertThat(json).extractingPath("$.errors[0].field").isEqualTo(field);
+				assertThat(json).extractingPath("$.errors[0].message").isEqualTo("Invalid value.");
+			});
+			assertThat(result.getResponse().getContentAsString()).doesNotContain("java.")
+				.doesNotContain("Failed to convert")
+				.doesNotContain("dev.parkerlemery");
+		}
 	}
 
 	@Test
