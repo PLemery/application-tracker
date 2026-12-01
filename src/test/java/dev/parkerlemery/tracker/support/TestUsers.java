@@ -20,7 +20,12 @@ public class TestUsers {
 	}
 
 	public TestUser create() {
-		User user = users.register("user-" + UUID.randomUUID() + "@test.local", PASSWORD, null);
+		return create(null);
+	}
+
+	/** A user with the given IANA timezone ({@code null} means the app default). */
+	public TestUser create(String timezone) {
+		User user = users.register("user-" + UUID.randomUUID() + "@test.local", PASSWORD, timezone);
 		return new TestUser(user.getId(), user.getEmail(), PASSWORD);
 	}
 
