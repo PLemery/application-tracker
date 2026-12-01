@@ -14,8 +14,9 @@ import jakarta.persistence.Version;
 
 /**
  * A job application. {@code search_vector} (generated) and {@code posting_closed_at} are not
- * mapped. The status fields change only through {@link #recordInitialStatus} here and the status
- * service (Task 9); {@link #updateDetails} never touches them.
+ * mapped. The status fields change only through {@link #recordInitialStatus} at creation and
+ * {@link #applyDerivedStatus}, which only {@link ApplicationStatusService} calls; {@link #updateDetails}
+ * never touches them.
  */
 @Entity
 @Table(name = "applications")
@@ -97,6 +98,17 @@ public class JobApplication {
 		this.status = status;
 		this.lastStatusChangeAt = at;
 		this.appliedAt = status == ApplicationStatus.APPLIED ? at : null;
+	}
+
+	/**
+	 * Sets the status fields recomputed from the history. Only {@link ApplicationStatusService}
+	 * calls this; always changes {@code updatedAt}, so the {@code @Version} increments.
+	 */
+	void applyDerivedStatus(ApplicationStatus status, Instant appliedAt, Instant lastStatusChangeAt, Instant now) {
+		this.status = status;
+		this.appliedAt = appliedAt;
+		this.lastStatusChangeAt = lastStatusChangeAt;
+		this.updatedAt = now;
 	}
 
 	void updateDetails(long companyId, ApplicationFields f, Instant now) {

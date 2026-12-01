@@ -1,11 +1,14 @@
 package dev.parkerlemery.tracker.applications;
 
+import java.util.List;
+
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -23,8 +26,11 @@ class ApplicationApiController {
 
 	private final JobApplicationService applications;
 
-	ApplicationApiController(JobApplicationService applications) {
+	private final ApplicationStatusService statuses;
+
+	ApplicationApiController(JobApplicationService applications, ApplicationStatusService statuses) {
 		this.applications = applications;
+		this.statuses = statuses;
 	}
 
 	@PostMapping
@@ -54,6 +60,26 @@ class ApplicationApiController {
 	@ResponseStatus(HttpStatus.NO_CONTENT)
 	void delete(@CurrentUserId long userId, @PathVariable long id) {
 		applications.delete(userId, id);
+	}
+
+	/** A state-machine move, or with {@code correction: true} a correction to any other status. */
+	@PatchMapping("/{id}/status")
+	ApplicationDetails changeStatus(@CurrentUserId long userId, @PathVariable long id,
+			@Valid @RequestBody StatusChangeRequest request) {
+		if (request.correction()) {
+			return statuses.correctStatus(userId, id, request.status(), request.occurredAt());
+		}
+		return statuses.changeStatus(userId, id, request.status(), request.occurredAt(), request.expectedStatus());
+	}
+
+	@PostMapping("/{id}/status/undo")
+	ApplicationDetails undo(@CurrentUserId long userId, @PathVariable long id) {
+		return statuses.undoLastChange(userId, id);
+	}
+
+	@GetMapping("/{id}/history")
+	List<StatusChangeView> history(@CurrentUserId long userId, @PathVariable long id) {
+		return statuses.history(userId, id);
 	}
 
 }

@@ -16,6 +16,16 @@ import jakarta.persistence.Table;
 @Table(name = "status_history")
 public class StatusHistoryEntry {
 
+	/**
+	 * SQL predicate for an <em>effective</em> row: one that still counts toward the application's
+	 * story (not an undo row, and not reverted by one). Used by the status service and the stats
+	 * queries; {@link #EFFECTIVE_JPQL} is the same predicate for alias {@code e} in JPQL.
+	 */
+	public static final String EFFECTIVE_SQL = "is_undo = false AND reverted_by_id IS NULL";
+
+	/** {@link #EFFECTIVE_SQL} for a JPQL query whose {@code StatusHistoryEntry} alias is {@code e}. */
+	public static final String EFFECTIVE_JPQL = "e.undo = false AND e.revertedById IS NULL";
+
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
@@ -75,6 +85,11 @@ public class StatusHistoryEntry {
 			Instant recordedAt) {
 		return new StatusHistoryEntry(applicationId, null, status, occurredAt, recordedAt, ChangedBy.MANUAL, false,
 				false, null);
+	}
+
+	/** Undo: links this row to the undo row that reverted it. */
+	void markRevertedBy(long undoRowId) {
+		this.revertedById = undoRowId;
 	}
 
 	public Long getId() {
