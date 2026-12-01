@@ -156,3 +156,47 @@
 .status-rejected { background: #fee2e2; color: #991b1b; }
 .status-ghosted { background: #f3f4f6; color: #6b7280; }
 .status-withdrawn { background: #fae8ff; color: #86198f; }
+
+/* Add/edit application form. */
+.app-form-page {
+  max-width: 56rem;
+}
+
+.app-form fieldset {
+  margin-bottom: 0.5rem;
+}
+
+.app-field-error {
+  color: var(--pico-del-color);
+}
+
+.app-form-actions,
+.app-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+
+.app-form-actions button,
+.app-form-actions [role="button"] {
+  width: auto;
+  margin-bottom: 0;
+}
+
+.app-inline-form {
+  margin: 0;
+}
+
+.app-inline-form button {
+  margin: 0;
+}
+
+.app-danger {
+  --pico-color: var(--pico-del-color);
+  --pico-border-color: var(--pico-del-color);
+}
+
+.app-page-header hgroup {
+  margin: 0;
+}

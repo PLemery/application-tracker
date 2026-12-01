@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org"
+      th:with="editing=${applicationId != null},
+               action=${editing} ? @{/applications/{id}(id=${applicationId})} : @{/applications}">
+<!--/*
+  Add and edit form. The add form (applicationId null) also has the starting status and its date.
+  User input is re-rendered only through th:field / th:value / th:text (escaped).
+*/-->
+<head th:replace="~{layout :: head(${editing} ? 'Edit application' : 'Add application')}"></head>
+<body>
+<nav th:replace="~{layout :: nav}"></nav>
+<main class="container app-form-page">
+  <div th:replace="~{layout :: flash}"></div>
+
+  <header class="app-page-header">
+    <h1 th:text="${editing} ? 'Edit application' : 'Add application'">Add application</h1>
+  </header>
+
+  <form th:action="${action}" th:object="${form}" method="post" class="app-form" novalidate>
+    <div class="app-flash-error" role="alert" th:if="${#fields.hasGlobalErrors()}">
+      <p th:each="err : ${#fields.globalErrors()}" th:text="${err}">Minimum salary cannot be greater than maximum salary</p>
+    </div>
+
+    <fieldset>
+      <div class="grid">
+        <label>
+          Company
+          <input type="text" th:field="*{companyName}" list="company-options" required maxlength="200"
+                 autocomplete="off" th:aria-invalid="${#fields.hasErrors('companyName')} ? 'true'"
+                 th:aria-describedby="${#fields.hasErrors('companyName')} ? 'companyName-error'">
+          <small id="companyName-error" class="app-field-error" th:if="${#fields.hasErrors('companyName')}" th:errors="*{companyName}">Required</small>
+        </label>
+        <label>
+          Title
+          <input type="text" th:field="*{title}" required maxlength="200"
+                 th:aria-invalid="${#fields.hasErrors('title')} ? 'true'"
+                 th:aria-describedby="${#fields.hasErrors('title')} ? 'title-error'">
+          <small id="title-error" class="app-field-error" th:if="${#fields.hasErrors('title')}" th:errors="*{title}">Required</small>
+        </label>
+      </div>
+      <datalist id="company-options">
+        <option th:each="c : ${companies}" th:value="${c.name()}"></option>
+      </datalist>
+
+      <label>
+        Job URL
+        <input type="url" th:field="*{jobUrl}" maxlength="2000" placeholder="https://"
+               th:aria-invalid="${#fields.hasErrors('jobUrl')} ? 'true'"
+               th:aria-describedby="${#fields.hasErrors('jobUrl')} ? 'jobUrl-error'">
+        <small id="jobUrl-error" class="app-field-error" th:if="${#fields.hasErrors('jobUrl')}" th:errors="*{jobUrl}">Duplicate</small>
+      </label>
+
+      <div class="grid">
+        <label>
+          Location
+          <input type="text" th:field="*{location}" maxlength="200" placeholder="Remote, New York…"
+                 th:aria-invalid="${#fields.hasErrors('location')} ? 'true'">
+          <small class="app-field-error" th:if="${#fields.hasErrors('location')}" th:errors="*{location}">Too long</small>
+        </label>
+        <label>
+          Found via
+          <select th:field="*{foundVia}" th:aria-invalid="${#fields.hasErrors('foundVia')} ? 'true'">
+            <option value="">—</option>
+            <option th:each="v : ${foundVias}" th:value="${v.name()}" th:text="${v.label()}">LinkedIn</option>
+          </select>
+          <small class="app-field-error" th:if="${#fields.hasErrors('foundVia')}" th:errors="*{foundVia}">Invalid</small>
+        </label>
+        <label>
+          Resume
+          <select th:field="*{resumeId}" th:aria-invalid="${#fields.hasErrors('resumeId')} ? 'true'">
+            <option value="">No resume</option>
+            <option th:each="r : ${resumes}" th:value="${r.id()}" th:text="${r.label()}">Backend v2</option>
+          </select>
+          <small class="app-field-error" th:if="${#fields.hasErrors('resumeId')}" th:errors="*{resumeId}">Invalid</small>
+        </label>
+      </div>
+    </fieldset>
+
+    <fieldset th:unless="${editing}">
+      <div class="grid">
+        <label>
+          Starting status
+          <select th:field="*{initialStatus}" th:aria-invalid="${#fields.hasErrors('initialStatus')} ? 'true'">
+            <option th:each="s : ${statuses}" th:value="${s.name()}" th:text="${s.label()}">Saved</option>
+          </select>
+          <small class="app-field-error" th:if="${#fields.hasErrors('initialStatus')}" th:errors="*{initialStatus}">Invalid</small>
+        </label>
+        <label>
+          Status date
+          <input type="date" th:field="*{statusDate}" th:max="${today}"
+                 th:aria-invalid="${#fields.hasErrors('statusDate')} ? 'true'"
+                 th:aria-describedby="${#fields.hasErrors('statusDate')} ? 'statusDate-error' : 'statusDate-help'">
+          <small id="statusDate-error" class="app-field-error" th:if="${#fields.hasErrors('statusDate')}" th:errors="*{statusDate}">Can't be in the future</small>
+          <small id="statusDate-help" th:unless="${#fields.hasErrors('statusDate')}">When it reached this status.</small>
+        </label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Salary</legend>
+      <div class="grid">
+        <label>
+          Minimum
+          <input type="number" th:field="*{salaryMin}" min="0" step="1" inputmode="numeric"
+                 th:aria-invalid="${#fields.hasErrors('salaryMin')} ? 'true'">
+          <small class="app-field-error" th:if="${#fields.hasErrors('salaryMin')}" th:errors="*{salaryMin}">Invalid</small>
+        </label>
+        <label>
+          Maximum
+          <input type="number" th:field="*{salaryMax}" min="0" step="1" inputmode="numeric"
+                 th:aria-invalid="${#fields.hasErrors('salaryMax')} ? 'true'">
+          <small class="app-field-error" th:if="${#fields.hasErrors('salaryMax')}" th:errors="*{salaryMax}">Invalid</small>
+        </label>
+        <label>
+          Currency
+          <input type="text" th:field="*{salaryCurrency}" maxlength="3" placeholder="USD"
+                 th:aria-invalid="${#fields.hasErrors('salaryCurrency')} ? 'true'">
+          <small class="app-field-error" th:if="${#fields.hasErrors('salaryCurrency')}" th:errors="*{salaryCurrency}">Invalid</small>
+        </label>
+        <label>
+          Period
+          <select th:field="*{salaryPeriod}" th:aria-invalid="${#fields.hasErrors('salaryPeriod')} ? 'true'">
+            <option value="">—</option>
+            <option th:each="p : ${salaryPeriods}" th:value="${p.name()}" th:text="${p.label()}">per year</option>
+          </select>
+          <small class="app-field-error" th:if="${#fields.hasErrors('salaryPeriod')}" th:errors="*{salaryPeriod}">Invalid</small>
+        </label>
+      </div>
+    </fieldset>
+
+    <label>
+      Notes
+      <textarea th:field="*{notes}" rows="4" maxlength="20000"
+                th:aria-invalid="${#fields.hasErrors('notes')} ? 'true'"></textarea>
+      <small class="app-field-error" th:if="${#fields.hasErrors('notes')}" th:errors="*{notes}">Too long</small>
+    </label>
+    <label>
+      Job description
+      <textarea th:field="*{descriptionSnapshot}" rows="6" maxlength="100000"
+                placeholder="Paste the posting so you still have it after it comes down."
+                th:aria-invalid="${#fields.hasErrors('descriptionSnapshot')} ? 'true'"></textarea>
+      <small class="app-field-error" th:if="${#fields.hasErrors('descriptionSnapshot')}" th:errors="*{descriptionSnapshot}">Too long</small>
+    </label>
+
+    <div class="app-form-actions">
+      <button type="submit" th:text="${editing} ? 'Save changes' : 'Add application'">Add application</button>
+      <a th:href="${editing} ? @{/applications/{id}(id=${applicationId})} : @{/applications}"
+         role="button" class="secondary outline">Cancel</a>
+    </div>
+  </form>
+</main>
+</body>
+</html>

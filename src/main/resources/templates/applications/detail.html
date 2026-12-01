@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<!--/* Minimal for now: header fields and actions. Task 15 adds the rest of the detail page. */-->
+<head th:replace="~{layout :: head(${job.companyName()} + ' · ' + ${job.title()})}"></head>
+<body>
+<nav th:replace="~{layout :: nav}"></nav>
+<main class="container">
+  <div th:replace="~{layout :: flash}"></div>
+
+  <p><a th:href="@{/applications}">← Applications</a></p>
+  <header class="app-page-header">
+    <hgroup>
+      <h1 th:text="${job.title()}">Backend Engineer</h1>
+      <p th:text="${job.companyName()}">Stripe</p>
+    </hgroup>
+    <span th:class="${'app-badge status-' + #strings.toLowerCase(job.status().name())}"
+          th:text="${job.status().label()}">Applied</span>
+  </header>
+
+  <!--/* Without JS the form posts directly; with htmx the button confirms first, then HX-Redirects. */-->
+  <div class="app-actions">
+    <a th:href="@{/applications/{id}/edit(id=${job.id()})}" role="button" class="secondary">Edit</a>
+    <form class="app-inline-form" th:action="@{/applications/{id}/delete(id=${job.id()})}" method="post">
+      <button type="submit" class="secondary outline app-danger"
+              th:attr="hx-post=@{/applications/{id}/delete(id=${job.id()})}"
+              hx-confirm="Delete this application and its history? This can't be undone.">Delete</button>
+    </form>
+  </div>
+</main>
+</body>
+</html>

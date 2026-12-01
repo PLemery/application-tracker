@@ -1,23 +1,46 @@
 package dev.parkerlemery.tracker.applications;
 
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
 
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
+import org.springframework.validation.BindingResult;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.servlet.FlashMap;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import org.springframework.web.servlet.support.RequestContextUtils;
 
+import dev.parkerlemery.tracker.auth.UserService;
+import dev.parkerlemery.tracker.common.BadRequestException;
+import dev.parkerlemery.tracker.common.ConflictException;
 import dev.parkerlemery.tracker.common.CurrentUserId;
+import dev.parkerlemery.tracker.companies.CompanyService;
+import dev.parkerlemery.tracker.resumes.ResumeService;
 
-/** The applications pages. The list takes the same query parameters as the list API. */
+/**
+ * The applications pages. The list takes the same query parameters as the list API. The add and
+ * edit forms re-render with field errors (status 200, like the register form); the edit form is
+ * last-write-wins.
+ */
 @Controller
 @RequestMapping("/applications")
 class ApplicationPageController {
@@ -26,10 +49,36 @@ class ApplicationPageController {
 
 	static final String HX_HISTORY_RESTORE = "HX-History-Restore-Request";
 
+	static final String HX_REDIRECT = "HX-Redirect";
+
+	static final String ADDED = "Application added";
+
+	static final String UPDATED = "Application updated";
+
+	static final String DELETED = "Application deleted";
+
+	private static final String FORM = "form";
+
 	private final ApplicationQueryRepository queries;
 
-	ApplicationPageController(ApplicationQueryRepository queries) {
+	private final JobApplicationService applications;
+
+	private final CompanyService companies;
+
+	private final ResumeService resumes;
+
+	private final UserService users;
+
+	private final Clock clock;
+
+	ApplicationPageController(ApplicationQueryRepository queries, JobApplicationService applications,
+			CompanyService companies, ResumeService resumes, UserService users, Clock clock) {
 		this.queries = queries;
+		this.applications = applications;
+		this.companies = companies;
+		this.resumes = resumes;
+		this.users = users;
+		this.clock = clock;
 	}
 
 	/**
@@ -59,6 +108,107 @@ class ApplicationPageController {
 		boolean fragment = "true".equals(request.getHeader(HX_REQUEST))
 				&& !"true".equals(request.getHeader(HX_HISTORY_RESTORE));
 		return fragment ? "applications/list :: results" : "applications/list";
+	}
+
+	@GetMapping("/new")
+	String newForm(@CurrentUserId long userId, Model model) {
+		return showForm(userId, null, ApplicationForm.blank(users.timezoneOf(userId), clock), model);
+	}
+
+	@PostMapping
+	String create(@CurrentUserId long userId, @Valid @ModelAttribute(FORM) ApplicationForm form,
+			BindingResult binding, Model model, RedirectAttributes redirect) {
+		CreateApplicationCommand cmd = null;
+		try {
+			cmd = form.toCreateCommand(users.timezoneOf(userId), clock);
+		}
+		catch (BadRequestException ex) {
+			binding.rejectValue("statusDate", "statusDate.invalid", ex.getMessage());
+		}
+		if (!binding.hasErrors()) {
+			try {
+				long id = applications.create(userId, cmd).id();
+				redirect.addFlashAttribute("message", ADDED);
+				return "redirect:/applications/" + id;
+			}
+			catch (ConflictException | BadRequestException ex) {
+				reject(binding, ex);
+			}
+		}
+		return showForm(userId, null, form, model);
+	}
+
+	@GetMapping("/{id}")
+	String detail(@CurrentUserId long userId, @PathVariable long id, Model model) {
+		// Not "application": Thymeleaf reserves that name for servlet context attributes.
+		model.addAttribute("job", applications.get(userId, id));
+		return "applications/detail";
+	}
+
+	@GetMapping("/{id}/edit")
+	String editForm(@CurrentUserId long userId, @PathVariable long id, Model model) {
+		return showForm(userId, id, ApplicationForm.of(applications.get(userId, id)), model);
+	}
+
+	/** Never changes the status, even if status fields are posted. */
+	@PostMapping("/{id}")
+	String update(@CurrentUserId long userId, @PathVariable long id, @Valid @ModelAttribute(FORM) ApplicationForm form,
+			BindingResult binding, Model model, RedirectAttributes redirect) {
+		if (!binding.hasErrors()) {
+			try {
+				applications.update(userId, id, form.toUpdateCommand());
+				redirect.addFlashAttribute("message", UPDATED);
+				return "redirect:/applications/" + id;
+			}
+			catch (ConflictException | BadRequestException ex) {
+				reject(binding, ex);
+			}
+		}
+		// Re-check ownership so another user's id is a 404 even when the form is invalid.
+		applications.get(userId, id);
+		return showForm(userId, id, form, model);
+	}
+
+	/**
+	 * htmx (the confirm-guarded button) gets 200 with {@code HX-Redirect}, and the browser then GETs
+	 * the list; a plain form post gets a 302. The flash is saved for that next GET either way.
+	 */
+	@PostMapping("/{id}/delete")
+	ResponseEntity<Void> delete(@CurrentUserId long userId, @PathVariable long id, HttpServletRequest request,
+			HttpServletResponse response) {
+		applications.delete(userId, id);
+		String target = request.getContextPath() + "/applications";
+		FlashMap flash = RequestContextUtils.getOutputFlashMap(request);
+		flash.put("message", DELETED);
+		RequestContextUtils.saveOutputFlashMap(target, request, response);
+		if ("true".equals(request.getHeader(HX_REQUEST))) {
+			return ResponseEntity.ok().header(HX_REDIRECT, target).build();
+		}
+		return ResponseEntity.status(HttpStatus.FOUND).location(URI.create(target)).build();
+	}
+
+	/** A duplicate job URL belongs on the {@code jobUrl} field; other rule violations on the form. */
+	private static void reject(BindingResult binding, RuntimeException ex) {
+		if (JobApplicationService.DUPLICATE_JOB_URL.equals(ex.getMessage())) {
+			binding.rejectValue("jobUrl", "jobUrl.duplicate", ex.getMessage());
+		}
+		else {
+			binding.reject("application.invalid", ex.getMessage());
+		}
+	}
+
+	/** {@code applicationId} is null for the add form, which also shows the starting status fields. */
+	private String showForm(long userId, Long applicationId, ApplicationForm form, Model model) {
+		model.addAttribute(FORM, form);
+		model.addAttribute("applicationId", applicationId);
+		model.addAttribute("companies", companies.list(userId));
+		model.addAttribute("resumes", resumes.list(userId));
+		model.addAttribute("statuses", ApplicationStatus.values());
+		model.addAttribute("foundVias", FoundVia.values());
+		model.addAttribute("salaryPeriods", SalaryPeriod.values());
+		ZoneId zone = users.timezoneOf(userId);
+		model.addAttribute("today", LocalDate.ofInstant(clock.instant(), zone).toString());
+		return "applications/form";
 	}
 
 	/** Builds list URLs that keep the current filters ({@code status}, {@code q}, {@code sort}, size). */
