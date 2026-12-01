@@ -1,6 +1,7 @@
 package dev.parkerlemery.tracker.applications;
 
 import java.util.List;
+import java.util.Set;
 
 import jakarta.validation.Valid;
 
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
@@ -28,9 +30,26 @@ class ApplicationApiController {
 
 	private final ApplicationStatusService statuses;
 
-	ApplicationApiController(JobApplicationService applications, ApplicationStatusService statuses) {
+	private final ApplicationQueryRepository queries;
+
+	ApplicationApiController(JobApplicationService applications, ApplicationStatusService statuses,
+			ApplicationQueryRepository queries) {
 		this.applications = applications;
 		this.statuses = statuses;
+		this.queries = queries;
+	}
+
+	/**
+	 * Lists and searches. {@code status} is repeatable; an unknown status or sort is a 400. A page
+	 * below 0 is treated as 0 and the size is clamped to 1..100.
+	 */
+	@GetMapping
+	ApplicationPage list(@CurrentUserId long userId,
+			@RequestParam(name = "status", required = false) Set<ApplicationStatus> statuses,
+			@RequestParam(required = false) String q, @RequestParam(required = false) ApplicationSort sort,
+			@RequestParam(defaultValue = "0") int page,
+			@RequestParam(defaultValue = "" + ApplicationSearch.DEFAULT_SIZE) int size) {
+		return queries.search(userId, new ApplicationSearch(statuses, q, sort, page, size));
 	}
 
 	@PostMapping

@@ -1,0 +1,109 @@
+package dev.parkerlemery.tracker.applications;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.web.servlet.assertj.MockMvcTester;
+
+import dev.parkerlemery.tracker.IntegrationTest;
+import dev.parkerlemery.tracker.support.ApiAuth;
+import dev.parkerlemery.tracker.support.TestUsers;
+import dev.parkerlemery.tracker.support.TestUsers.TestUser;
+
+@IntegrationTest
+class ApplicationListApiTest {
+
+	@Autowired
+	MockMvcTester mvc;
+
+	@Autowired
+	TestUsers testUsers;
+
+	@Autowired
+	ApiAuth apiAuth;
+
+	@Autowired
+	JobApplicationService applications;
+
+	private long create(TestUser u, String company, String title, ApplicationStatus status) {
+		var cmd = new CreateApplicationCommand(company, title, null, null, null, null, null, null, null, null, null,
+				null, status, null);
+		return applications.create(u.id(), cmd).id();
+	}
+
+	@Test
+	void listsFiltersAndSearches() {
+		TestUser u = testUsers.create();
+		TestUser other = testUsers.create();
+		long stripe = create(u, "Stripe", "Backend Engineer", ApplicationStatus.APPLIED);
+		long plaid = create(u, "Plaid", "Frontend Engineer", ApplicationStatus.OA);
+		create(u, "Ramp", "Designer", ApplicationStatus.SAVED);
+		create(other, "Stripe", "Backend Engineer", ApplicationStatus.APPLIED);
+
+		assertThat(mvc.get()
+			.uri("/api/v1/applications?status=APPLIED&status=OA&sort=COMPANY")
+			.with(apiAuth.bearer(u))
+			.exchange()).hasStatusOk()
+			.bodyJson()
+			.satisfies(json -> {
+				assertThat(json).extractingPath("$.items[*].id")
+					.asArray()
+					.containsExactly((int) plaid, (int) stripe);
+				assertThat(json).extractingPath("$.total").isEqualTo(2);
+				assertThat(json).extractingPath("$.page").isEqualTo(0);
+				assertThat(json).extractingPath("$.size").isEqualTo(25);
+				assertThat(json).extractingPath("$.items[0].companyName").isEqualTo("Plaid");
+			});
+
+		assertThat(mvc.get().uri("/api/v1/applications?q=strip").with(apiAuth.bearer(u)).exchange()).hasStatusOk()
+			.bodyJson()
+			.extractingPath("$.items[*].id")
+			.asArray()
+			.containsExactly((int) stripe);
+
+		assertThat(mvc.get().uri("/api/v1/applications?q=").with(apiAuth.bearer(u)).exchange()).hasStatusOk()
+			.bodyJson()
+			.extractingPath("$.total")
+			.isEqualTo(3);
+	}
+
+	@Test
+	void clampsPageAndSize() {
+		TestUser u = testUsers.create();
+		create(u, "Stripe", "Backend Engineer", ApplicationStatus.APPLIED);
+
+		assertThat(mvc.get().uri("/api/v1/applications?size=1000&page=-2").with(apiAuth.bearer(u)).exchange())
+			.hasStatusOk()
+			.bodyJson()
+			.satisfies(json -> {
+				assertThat(json).extractingPath("$.size").isEqualTo(100);
+				assertThat(json).extractingPath("$.page").isEqualTo(0);
+				assertThat(json).extractingPath("$.total").isEqualTo(1);
+			});
+		assertThat(mvc.get().uri("/api/v1/applications?size=0").with(apiAuth.bearer(u)).exchange()).hasStatusOk()
+			.bodyJson()
+			.extractingPath("$.size")
+			.isEqualTo(1);
+	}
+
+	@Test
+	void invalidEnumValuesAreBadRequest() {
+		TestUser u = testUsers.create();
+
+		assertThat(mvc.get().uri("/api/v1/applications?sort=NEWEST").with(apiAuth.bearer(u)).exchange())
+			.hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(mvc.get().uri("/api/v1/applications?status=HIRED").with(apiAuth.bearer(u)).exchange())
+			.hasStatus(HttpStatus.BAD_REQUEST)
+			.bodyJson()
+			.extractingPath("$.status")
+			.isEqualTo(400);
+	}
+
+	@Test
+	void requiresAuthentication() {
+		assertThat(mvc.get().uri("/api/v1/applications").exchange()).hasStatus(HttpStatus.UNAUTHORIZED);
+	}
+
+}
