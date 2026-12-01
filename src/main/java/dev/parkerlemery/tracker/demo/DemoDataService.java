@@ -116,7 +116,13 @@ public class DemoDataService {
 	 */
 	@Transactional
 	public int reset() {
-		long userId = demoUserId();
+		return reset(properties.demo().email());
+	}
+
+	/** {@link #reset()} for the account with this email; package-private so tests can aim it elsewhere. */
+	@Transactional
+	int reset(String email) {
+		long userId = demoUserId(email);
 		entityManager.createQuery("DELETE FROM JobApplication a WHERE a.userId = :userId")
 			.setParameter("userId", userId)
 			.executeUpdate();
@@ -130,10 +136,9 @@ public class DemoDataService {
 		return seed(userId);
 	}
 
-	private long demoUserId() {
-		AppProperties.Demo demo = properties.demo();
-		User user = userRepository.findByEmailIgnoreCase(demo.email().trim())
-			.orElseGet(() -> users.createDemoUser(demo.email(), demo.password()));
+	private long demoUserId(String email) {
+		User user = userRepository.findByEmailIgnoreCase(email.trim())
+			.orElseGet(() -> users.createDemoUser(email, properties.demo().password()));
 		if (!user.isDemo()) {
 			// Never wipe a real account that happens to use the configured demo email.
 			throw new IllegalStateException("The account " + user.getEmail() + " exists but is not a demo account");

@@ -10,11 +10,16 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.stereotype.Service;
 
+import dev.parkerlemery.tracker.common.AppProperties;
+
 /**
  * Brute-force protection: {@value #MAX_FAILURES} failed sign-ins for an email within
  * {@link #WINDOW} lock that email for {@link #LOCK_DURATION}. Shared by the form and the API
  * (both feed it through {@link AuthEventsListener}). In memory, so it resets on restart and is
  * per instance, which is fine for a single-instance deployment.
+ * <p>
+ * The enabled demo account is exempt: its password is printed on the login page, so a lock would
+ * protect nothing and only let anyone block the demo.
  */
 @Service
 public class LoginAttemptService {
@@ -30,18 +35,27 @@ public class LoginAttemptService {
 
 	private final Clock clock;
 
+	private final AppProperties properties;
+
 	private final ConcurrentHashMap<String, Attempts> attempts = new ConcurrentHashMap<>();
 
-	LoginAttemptService(Clock clock) {
+	LoginAttemptService(Clock clock, AppProperties properties) {
 		this.clock = clock;
+		this.properties = properties;
 	}
 
 	public boolean isLocked(String email) {
+		if (isDemo(email)) {
+			return false;
+		}
 		Attempts entry = attempts.get(key(email));
 		return entry != null && entry.lockedAt(clock.instant());
 	}
 
 	public void recordFailure(String email) {
+		if (isDemo(email)) {
+			return;
+		}
 		Instant now = clock.instant();
 		attempts.compute(key(email), (k, entry) -> {
 			if (entry != null && entry.lockedAt(now)) {
@@ -64,6 +78,11 @@ public class LoginAttemptService {
 
 	public void recordSuccess(String email) {
 		attempts.remove(key(email));
+	}
+
+	private boolean isDemo(String email) {
+		AppProperties.Demo demo = properties.demo();
+		return demo != null && demo.enabled() && key(email).equals(key(demo.email()));
 	}
 
 	private static boolean isRecent(Instant failure, Instant now) {

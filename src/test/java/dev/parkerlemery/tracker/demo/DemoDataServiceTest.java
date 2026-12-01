@@ -1,6 +1,7 @@
 package dev.parkerlemery.tracker.demo;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 
 import java.sql.Timestamp;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
@@ -256,13 +258,14 @@ class DemoDataServiceTest {
 		assertThat(statusCounts(userId)).containsEntry("OFFER", 1L);
 	}
 
+	private MvcTestResult formLogin(String email, String password) {
+		return mvc.post().uri("/login").param("email", email).param("password", password).with(csrf()).exchange();
+	}
+
 	@Test
 	void demoCredentialsLogIn() {
 		demoData.reset();
-		MvcTestResult login = mvc.post().uri("/login").param("email", DemoEnabled.EMAIL)
-			.param("password", DemoEnabled.PASSWORD)
-			.with(csrf())
-			.exchange();
+		MvcTestResult login = formLogin(DemoEnabled.EMAIL, DemoEnabled.PASSWORD);
 		assertThat(login).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications");
 	}
 
@@ -274,6 +277,43 @@ class DemoDataServiceTest {
 				{ "OFFER", 1L }, { "REJECTED", 4L }, { "GHOSTED", 2L }, { "WITHDRAWN", 2L } })
 			.forEach(pair -> expected.put((String) pair[0], (Long) pair[1]));
 		assertThat(statusCounts(demoUserId())).isEqualTo(expected);
+	}
+
+	@Test
+	void demoAccountIsNotLockedOutByWrongPasswords() {
+		demoData.reset();
+		for (int i = 0; i < 6; i++) {
+			assertThat(formLogin(DemoEnabled.EMAIL.toUpperCase(), "wrong-password")).hasRedirectedUrl("/login?error");
+		}
+		assertThat(formLogin(DemoEnabled.EMAIL, DemoEnabled.PASSWORD)).hasStatus(HttpStatus.FOUND)
+			.hasRedirectedUrl("/applications");
+	}
+
+	@Test
+	void realUsersAreStillLockedAfterFiveFailuresWhileDemoIsOn() {
+		TestUser user = testUsers.create();
+		for (int i = 0; i < 5; i++) {
+			assertThat(formLogin(user.email(), "wrong-password")).hasRedirectedUrl("/login?error");
+		}
+		MvcTestResult locked = formLogin(user.email(), user.password());
+		assertThat(locked).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/login?error");
+		assertThat(mvc.get().uri("/login?error").session((MockHttpSession) locked.getRequest().getSession(false)))
+			.bodyText()
+			.contains("Too many attempts. Try again in 15 minutes.");
+	}
+
+	@Test
+	void resetRefusesToWipeANonDemoAccount() {
+		TestUser real = testUsers.create();
+		resumes.create(real.id(), new ResumeRequest("Backend v1", null));
+		Map<String, Object> before = rowCounts(real.id());
+
+		assertThatThrownBy(() -> demoData.reset(real.email())).isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("is not a demo account");
+
+		assertThat(rowCounts(real.id())).isEqualTo(before).containsEntry("resumes", 1L);
+		assertThat(jdbc.sql("SELECT is_demo FROM users WHERE id = ?").param(real.id()).query(Boolean.class).single())
+			.isFalse();
 	}
 
 }

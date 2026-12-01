@@ -7,6 +7,7 @@ import java.time.Instant;
 
 import org.junit.jupiter.api.Test;
 
+import dev.parkerlemery.tracker.common.AppProperties;
 import dev.parkerlemery.tracker.support.MutableClock;
 
 class LoginAttemptServiceTest {
@@ -15,7 +16,12 @@ class LoginAttemptServiceTest {
 
 	private final MutableClock clock = new MutableClock(Instant.parse("2026-11-30T12:00:00Z"));
 
-	private final LoginAttemptService service = new LoginAttemptService(clock);
+	private final LoginAttemptService service = new LoginAttemptService(clock, demo(false));
+
+	private static AppProperties demo(boolean enabled) {
+		return new AppProperties("America/New_York", null, null, null,
+				new AppProperties.Demo(enabled, "Demo@Example.com", "demo-pass-2026"));
+	}
 
 	private void fail(int times) {
 		for (int i = 0; i < times; i++) {
@@ -84,6 +90,25 @@ class LoginAttemptServiceTest {
 	void nullEmailIsNeverLocked() {
 		service.recordFailure(null);
 		assertThat(service.isLocked(null)).isFalse();
+	}
+
+	@Test
+	void enabledDemoEmailIsNeverLockedButOthersStillAre() {
+		LoginAttemptService withDemo = new LoginAttemptService(clock, demo(true));
+		for (int i = 0; i < 10; i++) {
+			withDemo.recordFailure(" DEMO@example.COM ");
+			withDemo.recordFailure(EMAIL);
+		}
+		assertThat(withDemo.isLocked("demo@example.com")).isFalse();
+		assertThat(withDemo.isLocked(EMAIL)).isTrue();
+	}
+
+	@Test
+	void demoEmailIsLockedLikeAnyOtherWhenDemoDisabled() {
+		for (int i = 0; i < 5; i++) {
+			service.recordFailure("demo@example.com");
+		}
+		assertThat(service.isLocked("demo@example.com")).isTrue();
 	}
 
 }
