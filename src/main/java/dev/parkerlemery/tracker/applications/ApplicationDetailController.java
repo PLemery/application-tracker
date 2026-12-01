@@ -6,12 +6,10 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Set;
 import java.util.function.Supplier;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 
 import org.springframework.http.HttpStatus;
@@ -31,6 +29,8 @@ import dev.parkerlemery.tracker.common.ApiExceptionHandler;
 import dev.parkerlemery.tracker.common.BadRequestException;
 import dev.parkerlemery.tracker.common.ConflictException;
 import dev.parkerlemery.tracker.common.CurrentUserId;
+import dev.parkerlemery.tracker.common.FormErrors;
+import dev.parkerlemery.tracker.common.HtmxRedirects;
 import dev.parkerlemery.tracker.common.HttpUrlValidator;
 import dev.parkerlemery.tracker.companies.CompanyService;
 import dev.parkerlemery.tracker.companies.ContactService;
@@ -150,7 +150,7 @@ class ApplicationDetailController {
 			binding.rejectValue("scheduledAt", "scheduledAt.invalid", INVALID_INTERVIEW_TIME);
 		}
 		var interview = form.toRequest(at);
-		reject(validator.validate(interview), binding);
+		FormErrors.reject(validator.validate(interview), binding);
 		if (binding.hasErrors()) {
 			return showDetail(userId, id, form, new ContactForm(), model);
 		}
@@ -173,7 +173,7 @@ class ApplicationDetailController {
 			RedirectAttributes redirect) {
 		companies.get(userId, companyId);
 		var contact = form.toRequest();
-		reject(validator.validate(contact), binding);
+		FormErrors.reject(validator.validate(contact), binding);
 		if (binding.hasErrors()) {
 			return showDetail(userId, applicationId, new InterviewForm(), form, model);
 		}
@@ -216,7 +216,7 @@ class ApplicationDetailController {
 			error = ApiExceptionHandler.OPTIMISTIC_LOCK_DETAIL;
 			status = HttpStatus.CONFLICT;
 		}
-		if (!"true".equals(request.getHeader(ApplicationPageController.HX_REQUEST))) {
+		if (!HtmxRedirects.isHtmx(request)) {
 			applications.get(userId, id);
 			redirect.addFlashAttribute(error == null ? "message" : "error", error == null ? message : error);
 			return "redirect:/applications/" + id;
@@ -278,16 +278,6 @@ class ApplicationDetailController {
 			}
 		}
 		throw new BadRequestException(UNKNOWN_STATUS);
-	}
-
-	/** Bean Validation violations of the service request, as field errors not already on the form. */
-	private static void reject(Set<? extends ConstraintViolation<?>> violations, BindingResult binding) {
-		for (ConstraintViolation<?> v : violations) {
-			String field = v.getPropertyPath().toString();
-			if (!binding.hasFieldErrors(field)) {
-				binding.rejectValue(field, field + ".invalid", v.getMessage());
-			}
-		}
 	}
 
 }

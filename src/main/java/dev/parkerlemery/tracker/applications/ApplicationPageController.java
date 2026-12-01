@@ -1,6 +1,5 @@
 package dev.parkerlemery.tracker.applications;
 
-import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -15,7 +14,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -25,14 +23,13 @@ import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.servlet.FlashMap;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
-import org.springframework.web.servlet.support.RequestContextUtils;
 
 import dev.parkerlemery.tracker.auth.UserService;
 import dev.parkerlemery.tracker.common.BadRequestException;
 import dev.parkerlemery.tracker.common.ConflictException;
 import dev.parkerlemery.tracker.common.CurrentUserId;
+import dev.parkerlemery.tracker.common.HtmxRedirects;
 import dev.parkerlemery.tracker.companies.CompanyService;
 import dev.parkerlemery.tracker.resumes.ResumeService;
 
@@ -45,11 +42,9 @@ import dev.parkerlemery.tracker.resumes.ResumeService;
 @RequestMapping("/applications")
 class ApplicationPageController {
 
-	static final String HX_REQUEST = "HX-Request";
+	static final String HX_REQUEST = HtmxRedirects.HX_REQUEST;
 
 	static final String HX_HISTORY_RESTORE = "HX-History-Restore-Request";
-
-	static final String HX_REDIRECT = "HX-Redirect";
 
 	static final String ADDED = "Application added";
 
@@ -162,22 +157,12 @@ class ApplicationPageController {
 		return showForm(userId, id, form, model);
 	}
 
-	/**
-	 * htmx (the confirm-guarded button) gets 200 with {@code HX-Redirect}, and the browser then GETs
-	 * the list; a plain form post gets a 302. The flash is saved for that next GET either way.
-	 */
+	/** The confirm-guarded button: see {@link HtmxRedirects#withFlash}. */
 	@PostMapping("/{id}/delete")
 	ResponseEntity<Void> delete(@CurrentUserId long userId, @PathVariable long id, HttpServletRequest request,
 			HttpServletResponse response) {
 		applications.delete(userId, id);
-		String target = request.getContextPath() + "/applications";
-		FlashMap flash = RequestContextUtils.getOutputFlashMap(request);
-		flash.put("message", DELETED);
-		RequestContextUtils.saveOutputFlashMap(target, request, response);
-		if ("true".equals(request.getHeader(HX_REQUEST))) {
-			return ResponseEntity.ok().header(HX_REDIRECT, target).build();
-		}
-		return ResponseEntity.status(HttpStatus.FOUND).location(URI.create(target)).build();
+		return HtmxRedirects.withFlash(request, response, "/applications", DELETED);
 	}
 
 	/** A duplicate job URL belongs on the {@code jobUrl} field; other rule violations on the form. */

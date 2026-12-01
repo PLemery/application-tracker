@@ -1,6 +1,7 @@
 package dev.parkerlemery.tracker.interviews;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 
 import java.time.Instant;
 import java.util.List;
@@ -193,6 +194,16 @@ class InterviewApiTest {
 		List<InterviewView> upcoming = interviews.upcoming(u.id(), from, 3);
 
 		assertThat(upcoming).extracting(InterviewView::id).containsExactly(atFrom, soon, later);
+	}
+
+	@Test
+	void upcomingRejectsALimitBelowOne() {
+		TestUser u = testUsers.create();
+		Instant from = Instant.parse("2030-06-01T00:00:00Z");
+
+		assertThatIllegalArgumentException().isThrownBy(() -> interviews.upcoming(u.id(), from, 0))
+			.withMessage("limit must be at least 1, got 0");
+		assertThatIllegalArgumentException().isThrownBy(() -> interviews.upcoming(u.id(), from, -1));
 	}
 
 }

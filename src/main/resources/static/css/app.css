@@ -340,3 +340,97 @@ button.app-small {
 .app-add form {
   margin-top: 0.5rem;
 }
+
+/* Dashboard. Chart colors are read by dashboard.js; dark values follow Pico's scheme rules. */
+:root {
+  --app-chart-1: #2563eb;
+  --app-chart-2: #d97706;
+}
+
+@media only screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --app-chart-1: #60a5fa;
+    --app-chart-2: #fbbf24;
+  }
+}
+
+[data-theme="dark"] {
+  --app-chart-1: #60a5fa;
+  --app-chart-2: #fbbf24;
+}
+
+.app-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.app-stat {
+  margin: 0;
+}
+
+.app-stat-label {
+  margin: 0;
+  color: var(--pico-muted-color);
+  font-size: 0.875rem;
+}
+
+.app-stat-value {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.app-stat small {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+}
+
+.app-charts,
+.app-dashboard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 1rem;
+}
+
+@media (min-width: 992px) {
+  .app-charts {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .app-dashboard-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0 2rem;
+  }
+}
+
+.app-charts h2,
+.app-dashboard h2 {
+  font-size: 1.125rem;
+}
+
+.app-chart-box {
+  position: relative;
+  height: 16rem;
+}
+
+.app-chart-funnel {
+  height: 14rem;
+}
+
+.app-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Resumes page. */
+.app-resumes {
+  max-width: 56rem;
+}
+
+.app-resume-link {
+  overflow-wrap: anywhere;
+}

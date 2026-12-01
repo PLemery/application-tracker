@@ -55,9 +55,12 @@ public class InterviewService {
 		interviews.delete(requireOwned(userId, interviewId));
 	}
 
-	/** Interviews at or after {@code from} across the user's applications, soonest first. */
+	/** At most {@code limit} (at least 1) interviews at or after {@code from}, soonest first. */
 	@Transactional(readOnly = true)
 	public List<InterviewView> upcoming(long userId, Instant from, int limit) {
+		if (limit < 1) {
+			throw new IllegalArgumentException("limit must be at least 1, got " + limit);
+		}
 		return interviews.findUpcoming(userId, from, Limit.of(limit)).stream().map(InterviewView::of).toList();
 	}
 

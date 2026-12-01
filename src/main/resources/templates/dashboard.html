@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<!--/*
+  Stats dashboard. Chart data is JSON in data-* attributes on #dashboard-charts (Thymeleaf escapes
+  it; the browser's dataset un-escapes it); dashboard.js draws the <canvas> charts with Chart.js.
+  Both scripts load only when there are charts. No inline scripts or styles (CSP).
+*/-->
+<head th:replace="~{layout :: head('Dashboard')}"></head>
+<body>
+<nav th:replace="~{layout :: nav}"></nav>
+<main class="container app-dashboard">
+  <div th:replace="~{layout :: flash}"></div>
+
+  <header class="app-page-header">
+    <h1>Dashboard</h1>
+    <a th:href="@{/applications/new}" role="button" class="secondary">Add application</a>
+  </header>
+
+  <article th:if="${empty}" class="app-empty">
+    <p>Add your first application to see stats</p>
+    <a th:href="@{/applications/new}" role="button">Add application</a>
+  </article>
+
+  <th:block th:unless="${empty}">
+    <section class="app-stats" aria-label="Summary">
+      <article class="app-stat">
+        <p class="app-stat-label">Applied</p>
+        <p class="app-stat-value" th:text="${funnel.applied()}">12</p>
+      </article>
+      <article class="app-stat" title="Responses to applications you marked as applied">
+        <p class="app-stat-label">Response rate</p>
+        <p class="app-stat-value" th:text="${responseRate}">50%</p>
+        <small class="app-muted">Responses to applications you marked as applied</small>
+      </article>
+      <article class="app-stat">
+        <p class="app-stat-label">Avg. reply time</p>
+        <p class="app-stat-value" th:text="${averageReply}">4.0 days</p>
+      </article>
+      <article class="app-stat">
+        <p class="app-stat-label">Waiting</p>
+        <p class="app-stat-value" th:text="${awaiting}">3</p>
+      </article>
+    </section>
+
+    <div id="dashboard-charts" class="app-charts" th:data-funnel="${funnelJson}" th:data-weekly="${weeklyJson}">
+      <article>
+        <h2>Funnel</h2>
+        <div class="app-chart-box app-chart-funnel">
+          <canvas id="funnel-chart" role="img"
+                  aria-label="Applications that reached each stage: applied, OA, interview, offer"></canvas>
+        </div>
+      </article>
+      <article>
+        <h2>Last 12 weeks</h2>
+        <div class="app-chart-box">
+          <canvas id="weekly-chart" role="img"
+                  aria-label="Applications sent and responses received per week"></canvas>
+        </div>
+      </article>
+    </div>
+  </th:block>
+
+  <div class="app-dashboard-grid">
+    <section th:unless="${resumeRows.isEmpty()}" aria-labelledby="resumes-heading">
+      <h2 id="resumes-heading">Resume performance</h2>
+      <div class="overflow-auto">
+        <table class="striped">
+          <thead>
+            <tr>
+              <th scope="col">Resume</th>
+              <th scope="col" class="app-num">Applied</th>
+              <th scope="col" class="app-num" title="Reached OA or beyond">Callbacks</th>
+              <th scope="col" class="app-num">Rate</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr th:each="r : ${resumeRows}">
+              <td th:text="${r.label()}">Backend v2</td>
+              <td class="app-num" th:text="${r.applied()}">8</td>
+              <td class="app-num" th:text="${r.callbacks()}">2</td>
+              <td class="app-num" th:text="${r.callbackRate()}">25%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="upcoming-heading">
+      <h2 id="upcoming-heading">Upcoming interviews</h2>
+      <p th:if="${upcoming.isEmpty()}" class="app-muted">No upcoming interviews.</p>
+      <ul th:unless="${upcoming.isEmpty()}" class="app-items">
+        <li th:each="i : ${upcoming}">
+          <div class="app-item-head">
+            <strong th:text="${@dateFormats.dateTime(i.scheduledAt(), userZone)}">Dec 3, 2026, 2:30 PM</strong>
+            <span class="app-tag" th:text="${i.type().label()}">Technical</span>
+          </div>
+          <a th:href="@{/applications/{id}(id=${i.applicationId()})}"
+             th:text="${i.companyName() + ' · ' + i.title()}">Stripe · Backend Engineer</a>
+        </li>
+      </ul>
+    </section>
+  </div>
+</main>
+<th:block th:unless="${empty}">
+<script th:src="@{/vendor/chart-4.6.2.umd.min.js}" defer></script>
+<script th:src="@{/js/dashboard.js}" defer></script>
+</th:block>
+</body>
+</html>
