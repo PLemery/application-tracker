@@ -19,6 +19,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester.MockMvcRequest
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import dev.parkerlemery.tracker.IntegrationTest;
+import dev.parkerlemery.tracker.common.ApiExceptionHandler;
 import dev.parkerlemery.tracker.companies.CompanyService;
 import dev.parkerlemery.tracker.resumes.ResumeRequest;
 import dev.parkerlemery.tracker.resumes.ResumeService;
@@ -378,6 +379,38 @@ class ApplicationFormPageTest {
 			.bodyText()
 			.contains("Application updated")
 			.contains("Staff Engineer");
+	}
+
+	/**
+	 * A concurrent edit, deterministically: renaming the company inserts a new company row inside
+	 * the update's transaction; a trigger on that insert bumps the application's {@code version}
+	 * first, so the application write loses the optimistic lock. The bump rolls back with it.
+	 */
+	@Test
+	void concurrentEditIs409PageNot500() {
+		TestUser u = testUsers.create();
+		long id = createDirect(u, "Stripe", "Backend Engineer", null, ApplicationStatus.SAVED);
+		String fn = "test_bump_version_edit_" + id;
+		jdbc.sql("CREATE FUNCTION " + fn + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+				+ "UPDATE applications SET version = version + 1 WHERE id = " + id + "; RETURN NEW; END $$")
+			.update();
+		jdbc.sql("CREATE TRIGGER " + fn + " AFTER INSERT ON companies FOR EACH ROW WHEN (NEW.user_id = " + u.id()
+				+ ") EXECUTE FUNCTION " + fn + "()").update();
+		try {
+			MvcTestResult result = post(u, "/applications/" + id, fields("Plaid", "Staff Engineer"));
+			assertThat(result).hasStatus(HttpStatus.CONFLICT);
+			assertThat(result).bodyText()
+				.contains(ApiExceptionHandler.OPTIMISTIC_LOCK_DETAIL)
+				.doesNotContain("Exception")
+				.doesNotContain("java.");
+		}
+		finally {
+			jdbc.sql("DROP TRIGGER " + fn + " ON companies").update();
+			jdbc.sql("DROP FUNCTION " + fn + "()").update();
+		}
+		ApplicationDetails details = applications.get(u.id(), id);
+		assertThat(details.title()).isEqualTo("Backend Engineer");
+		assertThat(details.companyName()).isEqualTo("Stripe");
 	}
 
 	@Test

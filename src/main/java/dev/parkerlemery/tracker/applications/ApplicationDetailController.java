@@ -15,6 +15,7 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.validation.BindingResult;
@@ -26,6 +27,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import dev.parkerlemery.tracker.auth.UserService;
+import dev.parkerlemery.tracker.common.ApiExceptionHandler;
 import dev.parkerlemery.tracker.common.BadRequestException;
 import dev.parkerlemery.tracker.common.ConflictException;
 import dev.parkerlemery.tracker.common.CurrentUserId;
@@ -39,11 +41,11 @@ import dev.parkerlemery.tracker.interviews.InterviewType;
  * The application detail page and its actions: status changes (htmx swaps the
  * {@code status-panel} fragment; a plain post redirects with a flash), interviews and contacts.
  * <p>
- * Status errors keep their real code (409 stale or disallowed, 400 bad date or status); the
- * {@code htmx-config} meta in {@code layout.html} tells htmx to swap 400/409/422 responses, so the
- * message shows inside the panel. Interview and contact routes check ownership on the path
- * resource (application, company, interview or contact); the hidden {@code applicationId} only
- * builds the redirect, so another user's id just leads to a 404 page.
+ * Status errors keep their real code (409 stale, disallowed or a lost concurrent save, 400 bad
+ * date or status); the {@code htmx-config} meta in {@code layout.html} tells htmx to swap
+ * 400/409/422 responses, so the message shows inside the panel. Interview and contact routes
+ * check ownership on the path resource (application, company, interview or contact); the hidden
+ * {@code applicationId} only builds the redirect, so another user's id just leads to a 404 page.
  */
 @Controller
 class ApplicationDetailController {
@@ -208,6 +210,11 @@ class ApplicationDetailController {
 		catch (BadRequestException ex) {
 			error = ex.getMessage();
 			status = HttpStatus.BAD_REQUEST;
+		}
+		catch (ObjectOptimisticLockingFailureException ex) {
+			// Two changes at the same instant: both passed the expectedStatus check, this one lost.
+			error = ApiExceptionHandler.OPTIMISTIC_LOCK_DETAIL;
+			status = HttpStatus.CONFLICT;
 		}
 		if (!"true".equals(request.getHeader(ApplicationPageController.HX_REQUEST))) {
 			applications.get(userId, id);

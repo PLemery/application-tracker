@@ -8,7 +8,8 @@
 <!--/*
   Rendered by PageExceptionHandler and by Boot's /error (BasicErrorController). Both set `status`.
   Boot also sets `error` and `message` attributes, so this page must not include layout :: flash,
-  and it never shows exception details.
+  and it never shows exception details. `detail` is a fixed, user-facing message set only by
+  PageExceptionHandler.
 */-->
 <head th:replace="~{layout :: head(${heading})}"></head>
 <body>
@@ -20,7 +21,8 @@
     </header>
     <p th:if="${code == 404}">This page does not exist, or it belongs to another account.</p>
     <p th:if="${code == 403}">You are not allowed to do that.</p>
-    <p th:if="${code >= 400 and code < 500 and code != 404 and code != 403}">The request could not be processed.</p>
+    <p th:if="${detail}" th:text="${detail}">This application was changed elsewhere. Reload and try again.</p>
+    <p th:if="${detail == null and code >= 400 and code < 500 and code != 404 and code != 403}">The request could not be processed.</p>
     <p th:if="${code >= 500}">Please try again in a moment.</p>
     <footer>
       <a th:href="@{/applications}">Back to applications</a>

@@ -23,6 +23,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester.MockMvcRequest
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import dev.parkerlemery.tracker.IntegrationTest;
+import dev.parkerlemery.tracker.common.ApiExceptionHandler;
 import dev.parkerlemery.tracker.companies.ContactRequest;
 import dev.parkerlemery.tracker.companies.ContactService;
 import dev.parkerlemery.tracker.interviews.InterviewRequest;
@@ -215,6 +216,54 @@ class ApplicationDetailPageTest {
 		assertThat(plain).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications/" + id);
 		assertThat(mvc.get().uri("/applications/" + id).with(PageAuth.as(u)).session(session).exchange()).bodyText()
 			.contains("This application is now APPLIED. Reload and try again.");
+	}
+
+	/**
+	 * Simulates a concurrent save deterministically: while the status service is inside its
+	 * transaction (after its read, before the application row is written), a trigger on the new
+	 * history row bumps the application's {@code version}, so the write loses the optimistic lock.
+	 * Scoped to one application id; the bump rolls back with the transaction.
+	 */
+	private void bumpVersionOnNextHistoryInsert(long appId, Runnable body) {
+		String fn = "test_bump_version_" + appId;
+		jdbc.sql("CREATE FUNCTION " + fn + "() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+				+ "UPDATE applications SET version = version + 1 WHERE id = NEW.application_id; RETURN NEW; END $$")
+			.update();
+		jdbc.sql("CREATE TRIGGER " + fn + " BEFORE INSERT ON status_history FOR EACH ROW WHEN (NEW.application_id = "
+				+ appId + ") EXECUTE FUNCTION " + fn + "()").update();
+		try {
+			body.run();
+		}
+		finally {
+			jdbc.sql("DROP TRIGGER " + fn + " ON status_history").update();
+			jdbc.sql("DROP FUNCTION " + fn + "()").update();
+		}
+	}
+
+	@Test
+	void concurrentStatusChangeIs409InPanelNot500() {
+		TestUser u = testUsers.create();
+		long id = create(u, ApplicationStatus.APPLIED);
+		MockHttpSession session = new MockHttpSession();
+
+		bumpVersionOnNextHistoryInsert(id, () -> {
+			MvcTestResult htmx = htmxPost(u, "/applications/" + id + "/status",
+					Map.of("status", "OA", "expectedStatus", "APPLIED", "statusDate", ""));
+			assertThat(htmx).hasStatus(HttpStatus.CONFLICT);
+			assertThat(htmx).bodyText()
+				.contains("id=\"status-panel\"")
+				.containsPattern("role=\"alert\"[^>]*>" + Pattern.quote(ApiExceptionHandler.OPTIMISTIC_LOCK_DETAIL) + "<")
+				.doesNotContain("<html");
+
+			MvcTestResult plain = post(u, "/applications/" + id + "/status/correct", Map.of("status", "OFFER"), false,
+					session);
+			assertThat(plain).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications/" + id);
+		});
+
+		assertThat(historyCount(id)).isOne();
+		assertThat(applications.get(u.id(), id).status()).isEqualTo(ApplicationStatus.APPLIED);
+		assertThat(mvc.get().uri("/applications/" + id).with(PageAuth.as(u)).session(session).exchange()).bodyText()
+			.contains(ApiExceptionHandler.OPTIMISTIC_LOCK_DETAIL);
 	}
 
 	@Test

@@ -34,7 +34,8 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
-	static final String OPTIMISTIC_LOCK_DETAIL = "This application was changed elsewhere. Reload and try again.";
+	/** Also shown by the pages ({@link PageExceptionHandler}, the detail page status panel). */
+	public static final String OPTIMISTIC_LOCK_DETAIL = "This application was changed elsewhere. Reload and try again.";
 
 	/** Same wording as the login page, so both clients tell the user how long to wait. */
 	static final String LOCKED_DETAIL = "Too many attempts. Try again in 15 minutes.";

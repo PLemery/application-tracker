@@ -1,6 +1,7 @@
 package dev.parkerlemery.tracker.common;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
@@ -32,6 +33,14 @@ class PageExceptionHandler {
 	@ExceptionHandler
 	ModelAndView handle(MethodArgumentTypeMismatchException ex) {
 		return errorPage(HttpStatus.BAD_REQUEST);
+	}
+
+	/** Two saves of the same application at once (two tabs, a double submit): the loser gets a 409. */
+	@ExceptionHandler
+	ModelAndView handle(ObjectOptimisticLockingFailureException ex) {
+		ModelAndView view = errorPage(HttpStatus.CONFLICT);
+		view.addObject("detail", ApiExceptionHandler.OPTIMISTIC_LOCK_DETAIL);
+		return view;
 	}
 
 	private static ModelAndView errorPage(HttpStatus status) {
