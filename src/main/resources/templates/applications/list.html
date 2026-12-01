@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{layout :: head('Applications')}"></head>
+<body>
+<nav th:replace="~{layout :: nav}"></nav>
+<main class="container">
+  <div th:replace="~{layout :: flash}"></div>
+
+  <header class="app-page-header">
+    <h1>Applications</h1>
+    <a th:href="@{/applications/new}" role="button">Add application</a>
+  </header>
+
+  <!--/* A plain GET form without JS; with htmx each change swaps only #results and pushes the URL. */-->
+  <form class="app-filters" role="search" th:action="@{/applications}" method="get"
+        th:attr="hx-get=@{/applications}" hx-target="#results" hx-push-url="true" hx-swap="outerHTML">
+    <label>
+      Search
+      <input type="search" name="q" th:value="${search.q}" placeholder="Company, title, notes…"
+             th:attr="hx-get=@{/applications}" hx-trigger="input changed delay:300ms, search"
+             hx-include="closest form">
+    </label>
+    <label>
+      Status
+      <select name="status" th:attr="hx-get=@{/applications}" hx-trigger="change" hx-include="closest form">
+        <option value="">All statuses</option>
+        <option th:each="s : ${statuses}" th:value="${s.name()}" th:text="${s.label()}"
+                th:selected="${search.statuses().contains(s)}">Applied</option>
+      </select>
+    </label>
+    <label>
+      Sort
+      <select name="sort" th:attr="hx-get=@{/applications}" hx-trigger="change" hx-include="closest form">
+        <option value="RECENT_ACTIVITY" th:selected="${search.sort().name() == 'RECENT_ACTIVITY'}">Recent activity</option>
+        <option value="APPLIED_DATE" th:selected="${search.sort().name() == 'APPLIED_DATE'}">Applied date</option>
+        <option value="COMPANY" th:selected="${search.sort().name() == 'COMPANY'}">Company</option>
+      </select>
+    </label>
+    <input type="hidden" name="size" th:if="${links.customSize() != null}" th:value="${links.customSize()}">
+    <button type="submit" class="secondary outline app-filter-submit">Filter</button>
+  </form>
+
+  <section id="results" th:fragment="results" class="app-results">
+    <ul class="app-chips" aria-label="Filter by status">
+      <li>
+        <a class="app-chip" th:href="@{${links.status(null)}}"
+           th:attr="aria-current=${search.statuses().isEmpty()} ? 'true' : 'false'">
+          All <span class="app-chip-count" th:text="${totalForUser}">0</span></a>
+      </li>
+      <li th:each="s : ${statuses}">
+        <a th:class="${'app-chip status-' + #strings.toLowerCase(s.name())}" th:href="@{${links.status(s)}}"
+           th:attr="aria-current=${search.statuses().size() == 1 and search.statuses().contains(s)} ? 'true' : 'false'">
+          <th:block th:text="${s.label()}">Applied</th:block> <span class="app-chip-count" th:text="${counts.get(s)}">0</span></a>
+      </li>
+    </ul>
+
+    <div th:if="${totalForUser == 0}" class="app-empty">
+      <p><strong>No applications yet.</strong> Add the first job you are interested in.</p>
+      <a th:href="@{/applications/new}" role="button">Add application</a>
+    </div>
+
+    <div th:if="${totalForUser > 0 and results.items().isEmpty()}" class="app-empty">
+      <p><strong>No applications match these filters.</strong></p>
+      <a th:href="@{/applications}" role="button" class="secondary outline">Clear filters</a>
+    </div>
+
+    <div class="overflow-auto" th:unless="${results.items().isEmpty()}">
+      <table class="app-table">
+        <thead>
+          <tr>
+            <th scope="col">Company</th>
+            <th scope="col">Title</th>
+            <th scope="col">Status</th>
+            <th scope="col">Applied</th>
+            <th scope="col">Last activity</th>
+            <th scope="col">Resume</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr th:each="a : ${results.items()}">
+            <td><a th:href="@{/applications/{id}(id=${a.id()})}" th:text="${a.companyName()}">Stripe</a></td>
+            <td th:text="${a.title()}">Backend Engineer</td>
+            <td><span th:class="${'app-badge status-' + #strings.toLowerCase(a.status().name())}"
+                      th:text="${a.status().label()}">Applied</span></td>
+            <td>
+              <time th:if="${a.appliedAt() != null}" th:datetime="${a.appliedAt()}"
+                    th:text="${@dateFormats.date(a.appliedAt(), userZone)}">Nov 28, 2026</time>
+              <span th:unless="${a.appliedAt() != null}" class="app-muted">—</span>
+            </td>
+            <td>
+              <time th:datetime="${a.lastStatusChangeAt()}"
+                    th:title="${@dateFormats.date(a.lastStatusChangeAt(), userZone)}"
+                    th:text="${@dateFormats.relative(a.lastStatusChangeAt(), userZone)}">3 days ago</time>
+            </td>
+            <td th:text="${a.resumeLabel() ?: '—'}">Backend v2</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <nav class="app-pagination" aria-label="Pages" th:if="${totalPages > 1}"
+         hx-target="#results" hx-swap="outerHTML" hx-push-url="true">
+      <a th:if="${results.page() > 0}" th:href="@{${links.page(results.page() - 1)}}"
+         th:attr="hx-get=@{${links.page(results.page() - 1)}}" rel="prev">← Previous</a>
+      <span th:text="|Page ${results.page() + 1} of ${totalPages}|">Page 1 of 2</span>
+      <a th:if="${results.page() + 1 < totalPages}" th:href="@{${links.page(results.page() + 1)}}"
+         th:attr="hx-get=@{${links.page(results.page() + 1)}}" rel="next">Next →</a>
+    </nav>
+    <p class="app-muted" th:if="${results.total() > 0}"
+       th:text="|${results.total()} ${results.total() == 1 ? 'application' : 'applications'}|">3 applications</p>
+  </section>
+</main>
+</body>
+</html>

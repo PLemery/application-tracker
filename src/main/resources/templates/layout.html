@@ -6,7 +6,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title th:text="${title} + ' · Application Tracker'">Application Tracker</title>
   <link rel="icon" href="data:,">
-  <meta name="htmx-config" content='{"includeIndicatorStyles":false}'>
+  <!--/* No htmx history snapshots: they keep stale form values. Back/forward reloads the URL,
+         so the server renders the page with its filters (see Vary: HX-Request on list pages). */-->
+  <meta name="htmx-config" content='{"includeIndicatorStyles":false,"historyCacheSize":0,"refreshOnHistoryMiss":true}'>
   <meta name="_csrf" th:if="${_csrf != null}" th:content="${_csrf.token}">
   <meta name="_csrf_header" th:if="${_csrf != null}" th:content="${_csrf.headerName}">
   <link rel="stylesheet" th:href="@{/vendor/pico-2.1.1.min.css}">

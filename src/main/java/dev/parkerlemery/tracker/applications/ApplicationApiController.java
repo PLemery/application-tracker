@@ -1,10 +1,10 @@
 package dev.parkerlemery.tracker.applications;
 
 import java.util.List;
-import java.util.Set;
 
 import jakarta.validation.Valid;
 
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -15,7 +15,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
@@ -44,12 +43,8 @@ class ApplicationApiController {
 	 * below 0 is treated as 0 and the size is clamped to 1..100.
 	 */
 	@GetMapping
-	ApplicationPage list(@CurrentUserId long userId,
-			@RequestParam(name = "status", required = false) Set<ApplicationStatus> statuses,
-			@RequestParam(required = false) String q, @RequestParam(required = false) ApplicationSort sort,
-			@RequestParam(defaultValue = "0") int page,
-			@RequestParam(defaultValue = "" + ApplicationSearch.DEFAULT_SIZE) int size) {
-		return queries.search(userId, new ApplicationSearch(statuses, q, sort, page, size));
+	ApplicationPage list(@CurrentUserId long userId, @ParameterObject ApplicationSearchParams params) {
+		return queries.search(userId, params.toSearch());
 	}
 
 	@PostMapping

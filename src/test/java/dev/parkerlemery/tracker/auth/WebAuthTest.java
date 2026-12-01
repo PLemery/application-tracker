@@ -294,11 +294,9 @@ class WebAuthTest {
 		assertThat(saved.getAuthentication().getName()).isEqualTo(email);
 
 		// The follow-up request with only the session is authenticated: not redirected to /login.
-		// (/applications itself is built in Task 13; until then an authenticated request gets 404.)
 		MvcTestResult followUp = mvc.get().uri("/").session(after).exchange();
 		assertThat(followUp).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications");
-		MvcTestResult applications = mvc.get().uri("/applications").session(after).exchange();
-		assertThat(applications.getResponse().getStatus()).isIn(200, 404);
+		assertThat(mvc.get().uri("/applications").session(after)).hasStatusOk();
 		assertThat(mvc.get().uri("/test-support/layout").session(after)).hasStatusOk().bodyText().contains(email);
 	}
 
