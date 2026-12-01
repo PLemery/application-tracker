@@ -17,6 +17,7 @@ import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 import org.springframework.security.web.header.writers.StaticHeadersWriter;
@@ -27,13 +28,35 @@ import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
 import dev.parkerlemery.tracker.common.AppProperties;
+import dev.parkerlemery.tracker.jobs.JobTokenFilter;
 
 /**
- * Filter chains. Order 1 is reserved for the jobs endpoints (Task 17); order 2 is the stateless
+ * Filter chains. Order 1 is the token-guarded jobs endpoints; order 2 is the stateless
  * JWT API; order 3 is the web UI.
  */
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
+
+	/**
+	 * Triggered jobs: only the {@code X-Job-Token} header admits a request; sessions and JWTs are
+	 * ignored. The filter is created here, not as a bean, so it never runs as a global servlet filter.
+	 */
+	@Bean
+	@Order(1)
+	SecurityFilterChain internalChain(HttpSecurity http, AppProperties properties) throws Exception {
+		String token = properties.jobs() == null ? null : properties.jobs().token();
+		http.securityMatcher("/internal/**")
+			.authorizeHttpRequests(auth -> auth.anyRequest().hasAuthority(JobTokenFilter.AUTHORITY))
+			.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+			.csrf(csrf -> csrf.disable())
+			.requestCache(cache -> cache.disable())
+			.logout(logout -> logout.disable())
+			.exceptionHandling(ex -> ex
+				.authenticationEntryPoint((request, response, e) -> JobTokenFilter.writeUnauthorized(response))
+				.accessDeniedHandler((request, response, e) -> JobTokenFilter.writeUnauthorized(response)))
+			.addFilterBefore(new JobTokenFilter(token), AuthorizationFilter.class);
+		return http.build();
+	}
 
 	@Bean
 	@Order(2)
