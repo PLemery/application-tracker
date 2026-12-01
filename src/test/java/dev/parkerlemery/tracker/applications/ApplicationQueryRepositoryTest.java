@@ -221,6 +221,13 @@ class ApplicationQueryRepositoryTest {
 	}
 
 	@Test
+	void searchDropsNullStatuses() {
+		Set<ApplicationStatus> withNull = new java.util.HashSet<>(Arrays.asList(APPLIED, null));
+
+		assertThat(new ApplicationSearch(withNull, null, null, 0, 25).statuses()).containsExactly(APPLIED);
+	}
+
+	@Test
 	void escapeLikePrefixesWildcardsAndBackslash() {
 		assertThat(ApplicationQueryRepository.escapeLike("100%")).isEqualTo("100\\%");
 		assertThat(ApplicationQueryRepository.escapeLike("a_b")).isEqualTo("a\\_b");

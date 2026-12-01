@@ -70,6 +70,27 @@ class ApplicationListApiTest {
 	}
 
 	@Test
+	void blankStatusValuesAreIgnored() {
+		TestUser u = testUsers.create();
+		long applied = create(u, "Stripe", "Backend Engineer", ApplicationStatus.APPLIED);
+		create(u, "Plaid", "Designer", ApplicationStatus.SAVED);
+
+		for (String query : new String[] { "status=APPLIED&status=", "status=APPLIED,", "status=" }) {
+			var result = mvc.get().uri("/api/v1/applications?" + query).with(apiAuth.bearer(u)).exchange();
+			if (query.equals("status=")) {
+				assertThat(result).hasStatusOk().bodyJson().extractingPath("$.total").isEqualTo(2);
+			}
+			else {
+				assertThat(result).hasStatusOk()
+					.bodyJson()
+					.extractingPath("$.items[*].id")
+					.asArray()
+					.containsExactly((int) applied);
+			}
+		}
+	}
+
+	@Test
 	void clampsPageAndSize() {
 		TestUser u = testUsers.create();
 		create(u, "Stripe", "Backend Engineer", ApplicationStatus.APPLIED);
