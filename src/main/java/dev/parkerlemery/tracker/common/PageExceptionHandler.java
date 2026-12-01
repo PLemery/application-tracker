@@ -5,6 +5,7 @@ import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.ModelAndView;
 
 /**
@@ -24,6 +25,12 @@ class PageExceptionHandler {
 	/** A query parameter that does not bind, such as {@code ?status=HIRED}. */
 	@ExceptionHandler
 	ModelAndView handle(MethodArgumentNotValidException ex) {
+		return errorPage(HttpStatus.BAD_REQUEST);
+	}
+
+	/** A path variable or request parameter of the wrong type, such as a hidden id that is not a number. */
+	@ExceptionHandler
+	ModelAndView handle(MethodArgumentTypeMismatchException ex) {
 		return errorPage(HttpStatus.BAD_REQUEST);
 	}
 

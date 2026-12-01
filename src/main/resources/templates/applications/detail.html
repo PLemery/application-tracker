@@ -1,10 +1,16 @@
 <!DOCTYPE html>
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
-<!--/* Minimal for now: header fields and actions. Task 15 adds the rest of the detail page. */-->
+<!--/*
+  Application detail page. The model attribute is `job` (Thymeleaf reserves `application`).
+  User text is shown only through th:text / th:value / th:field (escaped); multi-line text keeps its
+  line breaks with the app-pre-wrap class. No inline scripts or styles (CSP).
+  htmx status actions swap the `status-panel` fragment (outerHTML); the controller then also sets
+  `oobBadge`, so the header badge is updated out of band.
+*/-->
 <head th:replace="~{layout :: head(${job.companyName()} + ' · ' + ${job.title()})}"></head>
 <body>
 <nav th:replace="~{layout :: nav}"></nav>
-<main class="container">
+<main class="container app-detail">
   <div th:replace="~{layout :: flash}"></div>
 
   <p><a th:href="@{/applications}">← Applications</a></p>
@@ -13,18 +19,239 @@
       <h1 th:text="${job.title()}">Backend Engineer</h1>
       <p th:text="${job.companyName()}">Stripe</p>
     </hgroup>
-    <span th:class="${'app-badge status-' + #strings.toLowerCase(job.status().name())}"
+    <span th:fragment="status-badge" id="status-badge"
+          th:class="${'app-badge status-' + #strings.toLowerCase(job.status().name())}"
+          th:attr="hx-swap-oob=${oobBadge} ? 'true'"
           th:text="${job.status().label()}">Applied</span>
   </header>
 
-  <!--/* Without JS the form posts directly; with htmx the button confirms first, then HX-Redirects. */-->
+  <!--/* Without JS the delete form posts directly; with htmx the button confirms first, then HX-Redirects. */-->
   <div class="app-actions">
+    <a th:if="${jobLink}" th:href="${jobLink}" rel="noopener noreferrer" target="_blank">View job posting ↗</a>
     <a th:href="@{/applications/{id}/edit(id=${job.id()})}" role="button" class="secondary">Edit</a>
     <form class="app-inline-form" th:action="@{/applications/{id}/delete(id=${job.id()})}" method="post">
       <button type="submit" class="secondary outline app-danger"
               th:attr="hx-post=@{/applications/{id}/delete(id=${job.id()})}"
               hx-confirm="Delete this application and its history? This can't be undone.">Delete</button>
     </form>
+  </div>
+
+  <div class="app-detail-grid">
+    <div>
+      <section id="status-panel" th:fragment="status-panel" class="app-status-panel"
+               aria-labelledby="status-heading">
+        <th:block th:if="${oobBadge}"><th:block th:replace="~{:: status-badge}"></th:block></th:block>
+        <h2 id="status-heading">Status</h2>
+        <p class="app-flash-error" role="alert" th:if="${panelError}" th:text="${panelError}">This application is now OA.</p>
+        <p class="app-panel-message" role="status" th:if="${panelMessage}" th:text="${panelMessage}">Status changed</p>
+
+        <form th:unless="${transitions.isEmpty()}" class="app-status-form"
+              th:action="@{/applications/{id}/status(id=${job.id()})}" method="post"
+              th:attr="hx-post=@{/applications/{id}/status(id=${job.id()})}"
+              hx-target="#status-panel" hx-swap="outerHTML">
+          <input type="hidden" name="expectedStatus" th:value="${job.status().name()}">
+          <label>
+            When did this happen?
+            <input type="date" name="statusDate" th:value="${today}" th:max="${today}">
+          </label>
+          <div class="app-status-buttons">
+            <button type="submit" name="status" class="outline" th:each="s : ${transitions}"
+                    th:value="${s.name()}" th:text="${s.label()}">Interview</button>
+          </div>
+        </form>
+        <p th:if="${transitions.isEmpty()}" class="app-muted">
+          No further moves from this status. Use “Fix status…” if it is wrong.
+        </p>
+
+        <details class="app-fix-status">
+          <summary>Fix status…</summary>
+          <form th:action="@{/applications/{id}/status/correct(id=${job.id()})}" method="post"
+                th:attr="hx-post=@{/applications/{id}/status/correct(id=${job.id()})}"
+                hx-target="#status-panel" hx-swap="outerHTML">
+            <p class="app-muted">Records the true status, whatever it shows now. It appears in the timeline as
+              “Corrected” and can be undone.</p>
+            <div class="grid">
+              <label>
+                Actual status
+                <select name="status">
+                  <option th:each="s : ${corrections}" th:value="${s.name()}" th:text="${s.label()}">Interview</option>
+                </select>
+              </label>
+              <label>
+                Since
+                <input type="date" name="statusDate" th:value="${today}" th:max="${today}">
+              </label>
+            </div>
+            <button type="submit" class="secondary">Save correction</button>
+          </form>
+        </details>
+
+        <h3>Timeline</h3>
+        <ol class="app-timeline">
+          <li th:each="row : ${timeline}" th:id="${'change-' + row.id()}"
+              th:class="${row.revertedById() != null} ? 'app-reverted'">
+            <span class="app-timeline-date" th:text="${@dateFormats.date(row.occurredAt(), userZone)}">Dec 1, 2026</span>
+            <span class="app-timeline-change"
+                  th:text="${row.oldStatus() == null} ? ${'Created as ' + row.newStatus().label()}
+                           : ${row.oldStatus().label() + ' → ' + row.newStatus().label()}">Applied → Interview</span>
+            <span class="app-tag" th:if="${row.undo()}">Undo</span>
+            <span class="app-tag" th:if="${row.correction()}">Corrected</span>
+            <span class="app-tag" th:if="${row.changedBy().name() != 'MANUAL'}"
+                  th:text="${'by ' + #strings.toLowerCase(row.changedBy().name())}">by email</span>
+            <span class="app-tag" th:if="${row.revertedById() != null}">undone</span>
+            <form th:if="${undoableId != null and row.id() == undoableId}" class="app-inline-form"
+                  th:action="@{/applications/{id}/status/undo(id=${job.id()})}" method="post"
+                  th:attr="hx-post=@{/applications/{id}/status/undo(id=${job.id()})}"
+                  hx-target="#status-panel" hx-swap="outerHTML">
+              <button type="submit" class="secondary outline app-small">Undo</button>
+            </form>
+          </li>
+        </ol>
+      </section>
+    </div>
+
+    <div>
+      <section class="app-facts-section" aria-labelledby="details-heading">
+        <h2 id="details-heading">Details</h2>
+        <dl class="app-facts">
+          <th:block th:if="${job.location()}">
+            <dt>Location</dt>
+            <dd th:text="${job.location()}">Remote</dd>
+          </th:block>
+          <th:block th:with="salary=${@salaryFormats.format(job)}">
+            <th:block th:if="${salary}">
+              <dt>Salary</dt>
+              <dd th:text="${salary}">$150,000–$180,000 / year</dd>
+            </th:block>
+          </th:block>
+          <th:block th:if="${job.foundVia()}">
+            <dt>Found via</dt>
+            <dd th:text="${job.foundVia().label()}">Referral</dd>
+          </th:block>
+          <th:block th:if="${job.resumeLabel()}">
+            <dt>Resume</dt>
+            <dd th:text="${job.resumeLabel()}">Backend v2</dd>
+          </th:block>
+          <th:block th:if="${job.appliedAt()}">
+            <dt>Applied</dt>
+            <dd th:text="${@dateFormats.date(job.appliedAt(), userZone)}">Dec 1, 2026</dd>
+          </th:block>
+        </dl>
+        <th:block th:if="${job.notes()}">
+          <h3>Notes</h3>
+          <p class="app-pre-wrap" th:text="${job.notes()}">Notes</p>
+        </th:block>
+        <details th:if="${job.descriptionSnapshot()}" class="app-description">
+          <summary>Job description</summary>
+          <p class="app-pre-wrap" th:text="${job.descriptionSnapshot()}">Posting</p>
+        </details>
+      </section>
+
+      <section id="interviews" aria-labelledby="interviews-heading">
+        <h2 id="interviews-heading">Interviews</h2>
+        <p th:if="${interviews.isEmpty()}" class="app-muted">No interviews yet.</p>
+        <ul th:unless="${interviews.isEmpty()}" class="app-items">
+          <li th:each="i : ${interviews}">
+            <div class="app-item-head">
+              <strong th:text="${@dateFormats.dateTime(i.scheduledAt(), userZone)}">Dec 3, 2026, 2:30 PM</strong>
+              <span class="app-tag" th:text="${i.type().label()}">Technical</span>
+              <form class="app-inline-form" th:action="@{/interviews/{id}/delete(id=${i.id()})}" method="post">
+                <input type="hidden" name="applicationId" th:value="${job.id()}">
+                <button type="submit" class="secondary outline app-small app-danger">Delete</button>
+              </form>
+            </div>
+            <p class="app-pre-wrap" th:if="${i.notes()}" th:text="${i.notes()}">Notes</p>
+          </li>
+        </ul>
+        <details class="app-add" th:object="${interviewForm}" th:open="${#fields.hasAnyErrors()}">
+          <summary>Add interview</summary>
+          <form th:action="@{/applications/{id}/interviews(id=${job.id()})}"
+                method="post" class="app-form" novalidate>
+            <div class="grid">
+              <label>
+                When
+                <input type="datetime-local" th:field="*{scheduledAt}" required
+                       th:aria-invalid="${#fields.hasErrors('scheduledAt')} ? 'true'">
+                <small class="app-field-error" th:if="${#fields.hasErrors('scheduledAt')}" th:errors="*{scheduledAt}">Enter a date and time</small>
+              </label>
+              <label>
+                Type
+                <select th:field="*{type}" th:aria-invalid="${#fields.hasErrors('type')} ? 'true'">
+                  <option th:each="t : ${interviewTypes}" th:value="${t.name()}" th:text="${t.label()}">Technical</option>
+                </select>
+                <small class="app-field-error" th:if="${#fields.hasErrors('type')}" th:errors="*{type}">Invalid</small>
+              </label>
+            </div>
+            <label>
+              Notes
+              <textarea th:field="*{notes}" rows="2" maxlength="20000"
+                        th:aria-invalid="${#fields.hasErrors('notes')} ? 'true'"></textarea>
+              <small class="app-field-error" th:if="${#fields.hasErrors('notes')}" th:errors="*{notes}">Too long</small>
+            </label>
+            <button type="submit">Add interview</button>
+          </form>
+        </details>
+      </section>
+
+      <section id="contacts" aria-labelledby="contacts-heading">
+        <h2 id="contacts-heading">Contacts</h2>
+        <p class="app-muted">People at <span th:text="${job.companyName()}">Stripe</span>, shared by all its applications.</p>
+        <ul th:unless="${contacts.isEmpty()}" class="app-items">
+          <li th:each="c : ${contacts}">
+            <div class="app-item-head">
+              <strong th:text="${c.name()}">Ada Lovelace</strong>
+              <span th:if="${c.role()}" class="app-muted" th:text="${c.role()}">Recruiter</span>
+              <form class="app-inline-form" th:action="@{/contacts/{id}/delete(id=${c.id()})}" method="post">
+                <input type="hidden" name="applicationId" th:value="${job.id()}">
+                <button type="submit" class="secondary outline app-small app-danger">Delete</button>
+              </form>
+            </div>
+            <p class="app-item-links">
+              <a th:if="${c.email()}" th:href="${'mailto:' + c.email()}" th:text="${c.email()}">ada@stripe.com</a>
+              <a th:if="${c.linkedinUrl() != null and (#strings.startsWith(#strings.toLowerCase(c.linkedinUrl()), 'https://')
+                          or #strings.startsWith(#strings.toLowerCase(c.linkedinUrl()), 'http://'))}"
+                 th:href="${c.linkedinUrl()}" rel="noopener noreferrer" target="_blank">LinkedIn ↗</a>
+            </p>
+          </li>
+        </ul>
+        <details class="app-add" th:object="${contactForm}" th:open="${#fields.hasAnyErrors()}">
+          <summary>Add contact</summary>
+          <form th:action="@{/companies/{id}/contacts(id=${job.companyId()})}"
+                method="post" class="app-form" novalidate>
+            <input type="hidden" name="applicationId" th:value="${job.id()}">
+            <div class="grid">
+              <label>
+                Name
+                <input type="text" th:field="*{name}" required maxlength="200"
+                       th:aria-invalid="${#fields.hasErrors('name')} ? 'true'">
+                <small class="app-field-error" th:if="${#fields.hasErrors('name')}" th:errors="*{name}">Required</small>
+              </label>
+              <label>
+                Role
+                <input type="text" th:field="*{role}" maxlength="200" placeholder="Recruiter"
+                       th:aria-invalid="${#fields.hasErrors('role')} ? 'true'">
+                <small class="app-field-error" th:if="${#fields.hasErrors('role')}" th:errors="*{role}">Too long</small>
+              </label>
+            </div>
+            <div class="grid">
+              <label>
+                Email
+                <input type="email" th:field="*{email}" maxlength="320"
+                       th:aria-invalid="${#fields.hasErrors('email')} ? 'true'">
+                <small class="app-field-error" th:if="${#fields.hasErrors('email')}" th:errors="*{email}">Invalid</small>
+              </label>
+              <label>
+                LinkedIn URL
+                <input type="url" th:field="*{linkedinUrl}" maxlength="2000" placeholder="https://"
+                       th:aria-invalid="${#fields.hasErrors('linkedinUrl')} ? 'true'">
+                <small class="app-field-error" th:if="${#fields.hasErrors('linkedinUrl')}" th:errors="*{linkedinUrl}">Invalid</small>
+              </label>
+            </div>
+            <button type="submit">Add contact</button>
+          </form>
+        </details>
+      </section>
+    </div>
   </div>
 </main>
 </body>

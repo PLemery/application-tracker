@@ -39,7 +39,7 @@ import dev.parkerlemery.tracker.resumes.ResumeService;
 /**
  * The applications pages. The list takes the same query parameters as the list API. The add and
  * edit forms re-render with field errors (status 200, like the register form); the edit form is
- * last-write-wins.
+ * last-write-wins. The detail page and its actions are in {@link ApplicationDetailController}.
  */
 @Controller
 @RequestMapping("/applications")
@@ -136,13 +136,6 @@ class ApplicationPageController {
 			}
 		}
 		return showForm(userId, null, form, model);
-	}
-
-	@GetMapping("/{id}")
-	String detail(@CurrentUserId long userId, @PathVariable long id, Model model) {
-		// Not "application": Thymeleaf reserves that name for servlet context attributes.
-		model.addAttribute("job", applications.get(userId, id));
-		return "applications/detail";
 	}
 
 	@GetMapping("/{id}/edit")

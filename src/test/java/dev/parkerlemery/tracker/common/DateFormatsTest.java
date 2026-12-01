@@ -52,6 +52,12 @@ class DateFormatsTest {
 	}
 
 	@Test
+	void dateTimeUsesTheGivenZone() {
+		assertThat(formats.dateTime(Instant.parse("2026-12-03T19:30:00Z"), NEW_YORK)).isEqualTo("Dec 3, 2026, 2:30 PM");
+		assertThat(formats.dateTime(null, NEW_YORK)).isEmpty();
+	}
+
+	@Test
 	void nullIsBlank() {
 		assertThat(formats.relative(null, NEW_YORK)).isEmpty();
 		assertThat(formats.date(null, NEW_YORK)).isEmpty();

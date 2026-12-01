@@ -19,6 +19,8 @@ public class DateFormats {
 
 	private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US);
 
+	private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("MMM d, yyyy, h:mm a", Locale.US);
+
 	private final Clock clock;
 
 	public DateFormats(Clock clock) {
@@ -41,6 +43,11 @@ public class DateFormats {
 	/** For example "Dec 1, 2026". */
 	public String date(Instant instant, ZoneId zone) {
 		return instant == null ? "" : DATE.format(instant.atZone(zone));
+	}
+
+	/** For example "Dec 3, 2026, 2:30 PM". */
+	public String dateTime(Instant instant, ZoneId zone) {
+		return instant == null ? "" : DATE_TIME.format(instant.atZone(zone));
 	}
 
 }
