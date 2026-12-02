@@ -56,6 +56,7 @@ class DemoLoginTest {
 			assertThat(page).hasStatusOk();
 			assertThat(page).bodyText()
 				.contains("Try the demo")
+				.contains("It resets every few hours.")
 				.contains(DemoEnabled.EMAIL)
 				.contains(DemoEnabled.PASSWORD)
 				.doesNotContain("Try the demo:")

@@ -6,7 +6,7 @@ Production runs on free plans only:
 |---|---|---|
 | App | Render web service, Docker runtime (`render.yaml`, region **Ohio**) | Free: 512 MB RAM, sleeps after 15 min idle |
 | Database | Neon Postgres 17, **AWS US East 2 (Ohio)** | Free |
-| Scheduled jobs | GitHub Actions `.github/workflows/jobs.yml` → `POST /internal/jobs/demo-reset` daily | Free |
+| Scheduled jobs | GitHub Actions `.github/workflows/jobs.yml` → `POST /internal/jobs/demo-reset` every 6 hours | Free |
 
 The container runs Spring profile `prod` (`src/main/resources/application-prod.yml`). That profile has
 **no defaults for secrets**: the app refuses to start if `APP_JWT_SECRET` or `APP_JOBS_TOKEN` is missing or blank.
@@ -26,8 +26,12 @@ much slower startup there; the memory figures are the ones that matter for the 5
 | Run without `APP_JWT_SECRET` | exits with code 1 in ~1 s: `IllegalStateException: app.jwt.secret must be set in production (set APP_JWT_SECRET)`, caused by `Could not resolve placeholder 'APP_JWT_SECRET'` |
 | Run without `APP_JOBS_TOKEN` / with it blank | exits with code 1: `app.jobs.token must be set in production (set APP_JOBS_TOKEN)` |
 
-The JVM flags in the `Dockerfile` (`-XX:MaxRAMPercentage=70 -XX:+UseSerialGC -Xss512k -XX:ReservedCodeCacheSize=64m
--XX:MaxMetaspaceSize=160m -XX:TieredStopAtLevel=1`) kept usage under the 400 MiB target, so they were not tuned further.
+The JVM flags in the `Dockerfile` are `-XX:MaxRAMPercentage=60 -XX:+UseSerialGC -Xss512k -XX:ReservedCodeCacheSize=64m
+-XX:MaxMetaspaceSize=160m -XX:TieredStopAtLevel=1`. The heap cap was lowered from 70 % to **60 %** (Ruling R24): 60 % of
+512 MiB is a ~308 MiB maximum heap, which leaves ~200 MiB for metaspace (≤ 160 MiB), the code cache (≤ 64 MiB), thread
+stacks and native memory, so a full heap can't push the container past 512 MiB and get it OOM-killed (at 70 % the
+heap alone could reach ~358 MiB). Re-checked on 2026-12-01 with the same setup: readiness `UP` 2.4 s after start,
+286 MiB right after startup and 295 MiB after demo API traffic plus a `demo-reset` call.
 If you override `JAVA_OPTS`, keep the prod profile (`SPRING_PROFILES_ACTIVE=prod` is set in the image).
 
 ## Before you start
@@ -136,5 +140,5 @@ compute also suspends when idle and resumes on the first query (Hikari's 20 s co
 month, shared by all its free web services, and a service uses hours only while awake. Parker's workspace
 already runs two other free bots. If the three together use up the 750 hours, **Render suspends every free
 web service in the workspace (all three) until the 1st of the next month**. This app normally uses few hours
-(it sleeps when idle; the daily job wakes it for ~15 minutes), but never point an uptime pinger or a
+(it sleeps when idle; the demo-reset job wakes it every 6 hours for ~15 minutes each, about 30 hours a month), but never point an uptime pinger or a
 frequent cron at it, and check the workspace's usage under Billing → Monthly included usage.

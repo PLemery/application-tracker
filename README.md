@@ -100,7 +100,7 @@ To override the dev defaults locally, put `APP_*` settings (`APP_JWT_SECRET`, `A
 
 ## Live demo
 
-*Coming soon:* the live link and demo login go here once Milestone 1 is deployed (Render free web service + Neon Postgres). The free tier sleeps when idle, so the first load can take up to a minute. Deployment steps: [`docs/deploy.md`](docs/deploy.md).
+*Coming soon:* the live link and demo login go here once Milestone 1 is deployed (Render free web service + Neon Postgres). The free tier sleeps when idle, so the first load can take up to a minute. The demo account is shared and resets every 6 hours. Deployment steps: [`docs/deploy.md`](docs/deploy.md).
 
 ---
 
