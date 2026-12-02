@@ -192,6 +192,11 @@ class ApplicationApiTest {
 		assertThat(invalid).hasStatus(HttpStatus.BAD_REQUEST).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
 		assertThat(invalid).bodyJson().extractingPath("$.errors[*].field").asArray()
 			.containsExactlyInAnyOrder("title", "jobUrl", "salaryMin", "salaryCurrency");
+		// The API keeps the constraint defaults, paired with the field name (page forms reword them).
+		assertThat(invalid).bodyJson().extractingPath("$.errors[?(@.field == 'title')].message").asArray()
+			.containsExactly("must not be blank");
+		assertThat(invalid).bodyJson().extractingPath("$.errors[?(@.field == 'jobUrl')].message").asArray()
+			.containsExactly("must be an http:// or https:// URL");
 
 		MvcTestResult salaryRange = send("POST", "/api/v1/applications", u, """
 				{"companyName":"Stripe","title":"Backend","salaryMin":200000,"salaryMax":100000}

@@ -67,7 +67,7 @@ class AuthPageController {
 
 	@GetMapping("/")
 	String root() {
-		return "redirect:/applications";
+		return "redirect:" + SecurityConfig.HOME;
 	}
 
 	@GetMapping("/login")
@@ -103,7 +103,7 @@ class AuthPageController {
 			return showRegisterForm(model, form, ex.getMessage());
 		}
 		signIn(form.email(), form.password(), request, response);
-		return "redirect:/applications";
+		return "redirect:" + SecurityConfig.HOME;
 	}
 
 	/**

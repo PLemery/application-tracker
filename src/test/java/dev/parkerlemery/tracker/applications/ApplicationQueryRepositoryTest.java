@@ -214,6 +214,29 @@ class ApplicationQueryRepositoryTest {
 	}
 
 	@Test
+	void countByStatusFollowsTheSearchTextLikeSearchDoes() {
+		TestUser u = testUsers.create();
+		TestUser other = testUsers.create();
+		create(u, "Pinegrove", "Engineer", APPLIED, null);
+		create(u, "Pinegrove", "Designer", OA, null);
+		create(u, "Acme", "100% remote engineer", APPLIED, null);
+		create(other, "Pinegrove", "Engineer", APPLIED, null);
+
+		Map<ApplicationStatus, Long> pinegrove = queries.countByStatus(u.id(), "pinegrove");
+		assertThat(pinegrove).containsOnlyKeys(ApplicationStatus.values());
+		assertThat(pinegrove).containsEntry(APPLIED, 1L).containsEntry(OA, 1L).containsEntry(SAVED, 0L);
+		// The same matching as search(): % is literal, so "100%" matches only the Acme title.
+		assertThat(queries.countByStatus(u.id(), "100%")).containsEntry(APPLIED, 1L).containsEntry(OA, 0L);
+		assertThat(queries.countByStatus(u.id(), "50%").values()).allMatch(c -> c == 0L);
+		for (String q : new String[] { "pinegrove", "100%", "engineer" }) {
+			long total = queries.countByStatus(u.id(), q).values().stream().mapToLong(Long::longValue).sum();
+			assertThat(total).as(q).isEqualTo(queries.search(u.id(), query(q)).total());
+		}
+		assertThat(queries.countByStatus(u.id(), "  ")).isEqualTo(queries.countByStatus(u.id()));
+		assertThat(queries.countByStatus(u.id(), null)).containsEntry(APPLIED, 2L);
+	}
+
+	@Test
 	void searchNormalizesPageAndSize() {
 		assertThat(new ApplicationSearch(null, null, null, -3, 0)).isEqualTo(
 				new ApplicationSearch(Set.of(), null, ApplicationSort.RECENT_ACTIVITY, 0, 1));

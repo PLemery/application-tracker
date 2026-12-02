@@ -144,6 +144,8 @@ class DashboardPageTest {
 		assertThat(card(body, "Waiting")).isEqualTo("1");
 		assertThat(body).contains("50%")
 			.contains("Responses to applications you marked as applied")
+			.contains("Still at Applied, with no reply yet")
+			.contains("From applying to the first reply")
 			// Resume table: escaped label, applied, callbacks, rate.
 			.containsPattern("<td>Backend &lt;v2&gt;</td>\\s*<td[^>]*>1</td>\\s*<td[^>]*>1</td>\\s*<td[^>]*>100%</td>")
 			.containsPattern("<td>No resume</td>\\s*<td[^>]*>1</td>\\s*<td[^>]*>0</td>\\s*<td[^>]*>0%</td>")
@@ -209,6 +211,7 @@ class DashboardPageTest {
 
 		assertThat(body).contains("Add your first application to see stats")
 			.contains("href=\"/applications/new\"")
+			.satisfies(page -> assertThat(page.split("href=\"/applications/new\"", -1)).hasSize(2))
 			.doesNotContain("<canvas")
 			.doesNotContain("dashboard-charts")
 			.doesNotContain("data-funnel")

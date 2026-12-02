@@ -42,7 +42,8 @@
       new Chart(document.getElementById("funnel-chart"), {
         type: "bar",
         data: {
-          labels: funnel.labels,
+          // Each stage label carries its count ("Applied  12"): Chart.js has no bar labels without a plugin.
+          labels: funnel.labels.map(function (label, i) { return label + "  " + funnel.values[i]; }),
           datasets: [{ label: "Applications", data: funnel.values, backgroundColor: colors.primary,
             borderRadius: 4 }]
         },

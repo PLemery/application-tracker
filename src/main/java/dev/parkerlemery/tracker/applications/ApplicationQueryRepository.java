@@ -66,12 +66,22 @@ public class ApplicationQueryRepository {
 	/** Application count per status for the user; every status is present, zeros included. */
 	@Transactional(readOnly = true)
 	public Map<ApplicationStatus, Long> countByStatus(long userId) {
+		return countByStatus(userId, null);
+	}
+
+	/**
+	 * Like {@link #countByStatus(long)}, but only applications matching the search text {@code q}
+	 * (the same matching as {@link #search}); a null or blank {@code q} counts everything.
+	 */
+	@Transactional(readOnly = true)
+	public Map<ApplicationStatus, Long> countByStatus(long userId, String q) {
 		Map<ApplicationStatus, Long> counts = new EnumMap<>(ApplicationStatus.class);
 		for (ApplicationStatus status : ApplicationStatus.values()) {
 			counts.put(status, 0L);
 		}
-		jdbc.sql("SELECT status, count(*) AS n FROM applications WHERE user_id = :userId GROUP BY status")
-			.param("userId", userId)
+		ApplicationSearch textOnly = new ApplicationSearch(null, q, null, 0, ApplicationSearch.DEFAULT_SIZE);
+		String where = FROM + (textOnly.hasText() ? TEXT_FILTER : "");
+		bind(jdbc.sql("SELECT a.status, count(*) AS n" + where + " GROUP BY a.status"), userId, textOnly)
 			.query((rs, row) -> counts.put(ApplicationStatus.valueOf(rs.getString("status")), rs.getLong("n")))
 			.list();
 		return counts;

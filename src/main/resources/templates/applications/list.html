@@ -12,21 +12,15 @@
   </header>
 
   <!--/* A plain GET form without JS; with htmx each change swaps only #results and pushes the URL. */-->
-  <form class="app-filters" role="search" th:action="@{/applications}" method="get"
+  <!--/* <search>, not role="search": Pico styles role="search" as one pill-shaped input group. */-->
+  <search>
+  <form class="app-filters" th:action="@{/applications}" method="get"
         th:attr="hx-get=@{/applications}" hx-target="#results" hx-push-url="true" hx-swap="outerHTML">
     <label>
       Search
       <input type="search" name="q" th:value="${search.q}" placeholder="Company, title, notes…"
              th:attr="hx-get=@{/applications}" hx-trigger="input changed delay:300ms, search"
              hx-include="closest form">
-    </label>
-    <label>
-      Status
-      <select name="status" th:attr="hx-get=@{/applications}" hx-trigger="change" hx-include="closest form">
-        <option value="">All statuses</option>
-        <option th:each="s : ${statuses}" th:value="${s.name()}" th:text="${s.label()}"
-                th:selected="${search.statuses().contains(s)}">Applied</option>
-      </select>
     </label>
     <label>
       Sort
@@ -36,20 +30,24 @@
         <option value="COMPANY" th:selected="${search.sort().name() == 'COMPANY'}">Company</option>
       </select>
     </label>
+    <!--/* The status chips below are the status filter (plain links); searching keeps the chosen status. */-->
+    <input type="hidden" name="status" th:each="s : ${search.statuses()}" th:value="${s.name()}">
     <input type="hidden" name="size" th:if="${links.customSize() != null}" th:value="${links.customSize()}">
     <button type="submit" class="secondary outline app-filter-submit">Filter</button>
   </form>
+  </search>
 
   <section id="results" th:fragment="results" class="app-results">
     <ul class="app-chips" aria-label="Filter by status">
       <li>
         <a class="app-chip" th:href="@{${links.status(null)}}"
            th:attr="aria-current=${search.statuses().isEmpty()} ? 'true' : 'false'">
-          All <span class="app-chip-count" th:text="${totalForUser}">0</span></a>
+          All <span class="app-chip-count" th:text="${totalMatching}">0</span></a>
       </li>
       <li th:each="s : ${statuses}">
         <a th:class="${'app-chip status-' + #strings.toLowerCase(s.name())}" th:href="@{${links.status(s)}}"
-           th:attr="aria-current=${search.statuses().size() == 1 and search.statuses().contains(s)} ? 'true' : 'false'">
+           th:attr="aria-current=${search.statuses().size() == 1 and search.statuses().contains(s)} ? 'true' : 'false'"
+           th:title="${s.description() != s.label()} ? ${s.description()}">
           <th:block th:text="${s.label()}">Applied</th:block> <span class="app-chip-count" th:text="${counts.get(s)}">0</span></a>
       </li>
     </ul>
@@ -60,20 +58,20 @@
     </div>
 
     <div th:if="${totalForUser > 0 and results.items().isEmpty()}" class="app-empty">
-      <p><strong>No applications match these filters.</strong></p>
+      <p><strong th:text="${noMatchMessage}">No Rejected applications match “Pinegrove”.</strong></p>
       <a th:href="@{/applications}" role="button" class="secondary outline">Clear filters</a>
     </div>
 
     <div class="overflow-auto" th:unless="${results.items().isEmpty()}">
-      <table class="app-table">
+      <table class="app-table app-list-table">
         <thead>
           <tr>
             <th scope="col">Company</th>
             <th scope="col">Title</th>
             <th scope="col">Status</th>
-            <th scope="col">Applied</th>
+            <th scope="col" class="app-col-optional">Applied</th>
             <th scope="col">Last activity</th>
-            <th scope="col">Resume</th>
+            <th scope="col" class="app-col-optional">Resume</th>
           </tr>
         </thead>
         <tbody>
@@ -82,7 +80,7 @@
             <td th:text="${a.title()}">Backend Engineer</td>
             <td><span th:class="${'app-badge status-' + #strings.toLowerCase(a.status().name())}"
                       th:text="${a.status().label()}">Applied</span></td>
-            <td>
+            <td class="app-col-optional">
               <time th:if="${a.appliedAt() != null}" th:datetime="${a.appliedAt()}"
                     th:text="${@dateFormats.date(a.appliedAt(), userZone)}">Nov 28, 2026</time>
               <span th:unless="${a.appliedAt() != null}" class="app-muted">—</span>
@@ -92,7 +90,7 @@
                     th:title="${@dateFormats.date(a.lastStatusChangeAt(), userZone)}"
                     th:text="${@dateFormats.relative(a.lastStatusChangeAt(), userZone)}">3 days ago</time>
             </td>
-            <td th:text="${a.resumeLabel() ?: '—'}">Backend v2</td>
+            <td class="app-col-optional" th:text="${a.resumeLabel() ?: '—'}">Backend v2</td>
           </tr>
         </tbody>
       </table>
@@ -110,5 +108,6 @@
        th:text="|${results.total()} ${results.total() == 1 ? 'application' : 'applications'}|">3 applications</p>
   </section>
 </main>
+<footer th:replace="~{layout :: footer}"></footer>
 </body>
 </html>

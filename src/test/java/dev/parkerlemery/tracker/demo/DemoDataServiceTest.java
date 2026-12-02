@@ -266,7 +266,7 @@ class DemoDataServiceTest {
 	void demoCredentialsLogIn() {
 		demoData.reset();
 		MvcTestResult login = formLogin(DemoEnabled.EMAIL, DemoEnabled.PASSWORD);
-		assertThat(login).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications");
+		assertThat(login).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/dashboard");
 	}
 
 	@Test
@@ -286,7 +286,7 @@ class DemoDataServiceTest {
 			assertThat(formLogin(DemoEnabled.EMAIL.toUpperCase(), "wrong-password")).hasRedirectedUrl("/login?error");
 		}
 		assertThat(formLogin(DemoEnabled.EMAIL, DemoEnabled.PASSWORD)).hasStatus(HttpStatus.FOUND)
-			.hasRedirectedUrl("/applications");
+			.hasRedirectedUrl("/dashboard");
 	}
 
 	@Test

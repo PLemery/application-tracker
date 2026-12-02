@@ -324,6 +324,62 @@ class ApplicationDetailPageTest {
 	}
 
 	@Test
+	void closingMovesAreQuieterAndCorrectionDefaultsToCurrentStatus() {
+		TestUser u = testUsers.create();
+		long id = create(u, ApplicationStatus.APPLIED);
+		String body = body(get(u, "/applications/" + id));
+		assertThat(body).contains("Move to:")
+			.containsPattern("<button[^>]*name=\"status\"[^>]*class=\"outline\"[^>]*value=\"INTERVIEW\"")
+			.containsPattern("<button[^>]*name=\"status\"[^>]*class=\"secondary outline\"[^>]*value=\"REJECTED\"")
+			.containsPattern("<button[^>]*name=\"status\"[^>]*class=\"secondary outline\"[^>]*value=\"GHOSTED\"")
+			.containsPattern("<button[^>]*name=\"status\"[^>]*class=\"secondary outline\"[^>]*value=\"WITHDRAWN\"")
+			.containsPattern("<button[^>]*value=\"OA\"[^>]*title=\"Online assessment\"")
+			.containsPattern("<option value=\"APPLIED\"\\s+selected=\"selected\">Applied</option>")
+			.containsPattern("<option value=\"SAVED\">Saved</option>")
+			.containsPattern("<button[^>]*class=\"secondary outline app-auto\"[^>]*>Save correction</button>")
+			// No panel Undo until a change is made from the panel.
+			.doesNotContain("app-panel-message-row");
+	}
+
+	@Test
+	void panelOffersUndoNextToTheConfirmationAfterAChange() {
+		TestUser u = testUsers.create();
+		long id = create(u, ApplicationStatus.APPLIED);
+
+		String changed = body(htmxPost(u, "/applications/" + id + "/status",
+				Map.of("status", "OA", "expectedStatus", "APPLIED", "statusDate", "")));
+		Matcher row = Pattern.compile("<div class=\"app-panel-message-row\">.*?</div>", Pattern.DOTALL).matcher(changed);
+		assertThat(row.find()).isTrue();
+		assertThat(row.group()).contains("Status changed to OA")
+			.contains("action=\"/applications/" + id + "/status/undo\"")
+			.contains("hx-post=\"/applications/" + id + "/status/undo\"")
+			.contains("hx-target=\"#status-panel\"")
+			.contains(">Undo</button>");
+		// It reverts the same row the timeline offers (one undoable row, two forms).
+		long oaRow = statuses.history(u.id(), id).get(1).id();
+		assertThat(timelineRow(changed, oaRow)).contains("/status/undo");
+		assertThat(occurrences(changed, "/status/undo\"")).isEqualTo(4);
+
+		String corrected = body(htmxPost(u, "/applications/" + id + "/status/correct",
+				Map.of("status", "INTERVIEW", "statusDate", "")));
+		assertThat(corrected).contains("Status corrected to Interview").contains("app-panel-message-row")
+			.contains(">Undo</button>");
+
+		// After the undo itself, the confirmation has no Undo beside it.
+		String undone = body(htmxPost(u, "/applications/" + id + "/status/undo", Map.of()));
+		Matcher undoneRow = Pattern.compile("<div class=\"app-panel-message-row\">.*?</div>", Pattern.DOTALL)
+			.matcher(undone);
+		assertThat(undoneRow.find()).isTrue();
+		assertThat(undoneRow.group()).contains("Change undone").doesNotContain("/status/undo");
+		assertThat(applications.get(u.id(), id).status()).isEqualTo(ApplicationStatus.OA);
+
+		// A failed move shows no panel Undo.
+		String failed = body(htmxPost(u, "/applications/" + id + "/status",
+				Map.of("status", "OFFER", "expectedStatus", "SAVED", "statusDate", "")));
+		assertThat(failed).doesNotContain("app-panel-message-row");
+	}
+
+	@Test
 	void correctionIsRecordedWithoutExpectedStatus() {
 		TestUser u = testUsers.create();
 		long id = create(u, ApplicationStatus.REJECTED);

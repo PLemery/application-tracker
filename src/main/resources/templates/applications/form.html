@@ -81,7 +81,7 @@
         <label>
           Starting status
           <select th:field="*{initialStatus}" th:aria-invalid="${#fields.hasErrors('initialStatus')} ? 'true'">
-            <option th:each="s : ${statuses}" th:value="${s.name()}" th:text="${s.label()}">Saved</option>
+            <option th:each="s : ${statuses}" th:value="${s.name()}" th:text="${s.description()}">Saved</option>
           </select>
           <small class="app-field-error" th:if="${#fields.hasErrors('initialStatus')}" th:errors="*{initialStatus}">Invalid</small>
         </label>
@@ -149,5 +149,6 @@
     </div>
   </form>
 </main>
+<footer th:replace="~{layout :: footer}"></footer>
 </body>
 </html>

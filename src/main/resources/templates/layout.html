@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
-<!--/* Shared fragments. Pages use: head(title), nav, flash. No inline scripts or styles (CSP). */-->
+<!--/* Shared fragments. Pages use: head(title), nav, flash, footer. No inline scripts or styles (CSP). */-->
 <head th:fragment="head(title)">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -20,23 +20,28 @@
 </head>
 <body>
 
+<!--/* navSection (NavAdvice) marks the current section's link with aria-current="page". On narrow
+       screens the links wrap under the brand and the email is hidden (app.css). */-->
 <nav th:fragment="nav" class="container app-nav">
-  <ul>
-    <li><a th:href="@{/applications}"><strong>Application Tracker</strong></a></li>
+  <ul class="app-nav-brand">
+    <li><a th:href="@{/dashboard}"><strong>Application Tracker</strong></a></li>
   </ul>
-  <ul>
-    <li><a th:href="@{/applications}">Applications</a></li>
-    <li><a th:href="@{/dashboard}">Dashboard</a></li>
-    <li><a th:href="@{/resumes}">Resumes</a></li>
-    <li><a th:href="@{/swagger-ui.html}">API docs</a></li>
+  <ul class="app-nav-links">
+    <li><a th:href="@{/applications}" th:attr="aria-current=${navSection == 'applications'} ? 'page'">Applications</a></li>
+    <li><a th:href="@{/dashboard}" th:attr="aria-current=${navSection == 'dashboard'} ? 'page'">Dashboard</a></li>
+    <li><a th:href="@{/resumes}" th:attr="aria-current=${navSection == 'resumes'} ? 'page'">Resumes</a></li>
     <li class="app-nav-user" th:if="${#authentication != null}" th:text="${#authentication.name}">user@example.com</li>
-    <li>
+    <li class="app-nav-signout">
       <form class="app-logout" th:action="@{/logout}" method="post">
         <button type="submit" class="secondary outline">Sign out</button>
       </form>
     </li>
   </ul>
 </nav>
+
+<footer th:fragment="footer" class="container app-footer">
+  <a th:href="@{/swagger-ui.html}">API docs</a>
+</footer>
 
 <div th:fragment="flash" class="app-flash">
   <p class="app-flash-message" role="status" th:if="${message}" th:text="${message}">Saved.</p>

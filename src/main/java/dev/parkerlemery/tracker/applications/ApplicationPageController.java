@@ -8,6 +8,7 @@ import java.time.ZoneId;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
+import java.util.stream.Collectors;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -85,13 +86,16 @@ class ApplicationPageController {
 			HttpServletResponse response, Model model) {
 		ApplicationSearch search = params.toSearch();
 		ApplicationPage results = queries.search(userId, search);
-		Map<ApplicationStatus, Long> counts = queries.countByStatus(userId);
-		long totalForUser = counts.values().stream().mapToLong(Long::longValue).sum();
+		// Chip counts follow the search text; the "no applications yet" state needs the unfiltered total.
+		Map<ApplicationStatus, Long> counts = queries.countByStatus(userId, search.q());
+		long totalForUser = sum(search.hasText() ? queries.countByStatus(userId) : counts);
 
 		model.addAttribute("search", search);
 		model.addAttribute("results", results);
 		model.addAttribute("counts", counts);
 		model.addAttribute("totalForUser", totalForUser);
+		model.addAttribute("totalMatching", sum(counts));
+		model.addAttribute("noMatchMessage", noMatchMessage(search));
 		model.addAttribute("filtered", !search.statuses().isEmpty() || search.hasText());
 		model.addAttribute("totalPages", Math.max(1, (results.total() + search.size() - 1) / search.size()));
 		model.addAttribute("links", new ListLinks(search));
@@ -163,6 +167,34 @@ class ApplicationPageController {
 			HttpServletResponse response) {
 		applications.delete(userId, id);
 		return HtmxRedirects.withFlash(request, response, "/applications", DELETED);
+	}
+
+	private static long sum(Map<ApplicationStatus, Long> counts) {
+		return counts.values().stream().mapToLong(Long::longValue).sum();
+	}
+
+	/**
+	 * The empty-results message naming the active filters, such as {@code No Rejected applications
+	 * match "Pinegrove".} (the template escapes it).
+	 */
+	static String noMatchMessage(ApplicationSearch search) {
+		String statuses = search.statuses()
+			.stream()
+			.sorted()
+			.map(ApplicationStatus::label)
+			.collect(Collectors.joining(" or "));
+		StringBuilder message = new StringBuilder("No ");
+		if (!statuses.isEmpty()) {
+			message.append(statuses).append(' ');
+		}
+		message.append("applications");
+		if (search.hasText()) {
+			message.append(" match \u201c").append(search.q().strip()).append('\u201d');
+		}
+		else if (statuses.isEmpty()) {
+			message.append(" match these filters");
+		}
+		return message.append('.').toString();
 	}
 
 	/** A duplicate job URL belongs on the {@code jobUrl} field; other rule violations on the form. */

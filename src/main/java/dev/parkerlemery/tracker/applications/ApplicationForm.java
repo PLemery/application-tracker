@@ -15,44 +15,50 @@ import dev.parkerlemery.tracker.common.HttpUrl;
  * The add/edit application page form: the {@link CreateApplicationCommand} fields, with the initial
  * status time as a date ({@code statusDate}, ISO {@code yyyy-MM-dd} in the user's timezone, see
  * {@link StatusDates}). The edit page ignores {@code initialStatus} and {@code statusDate}.
+ * <p>
+ * The constraints carry page wording ("Enter the company name"); the API validates
+ * {@link CreateApplicationCommand} / {@link UpdateApplicationCommand}, whose default messages
+ * ("must not be blank") are paired with the field name in the ProblemDetail.
  */
 public class ApplicationForm {
 
-	@NotBlank
-	@Size(max = 200)
+	private static final String SALARY_MESSAGE = "Enter 0 or more";
+
+	@NotBlank(message = "Enter the company name")
+	@Size(max = 200, message = "Use 200 characters or fewer")
 	private String companyName;
 
-	@NotBlank
-	@Size(max = 200)
+	@NotBlank(message = "Enter the job title")
+	@Size(max = 200, message = "Use 200 characters or fewer")
 	private String title;
 
-	@HttpUrl
-	@Size(max = 2000)
+	@HttpUrl(message = "Enter a link that starts with http:// or https://")
+	@Size(max = 2000, message = "Use 2,000 characters or fewer")
 	private String jobUrl;
 
-	@Size(max = 200)
+	@Size(max = 200, message = "Use 200 characters or fewer")
 	private String location;
 
 	private FoundVia foundVia;
 
 	private Long resumeId;
 
-	@PositiveOrZero
+	@PositiveOrZero(message = SALARY_MESSAGE)
 	private Integer salaryMin;
 
-	@PositiveOrZero
+	@PositiveOrZero(message = SALARY_MESSAGE)
 	private Integer salaryMax;
 
 	@Pattern(regexp = ApplicationFields.CURRENCY_REGEX, flags = Pattern.Flag.CASE_INSENSITIVE,
-			message = ApplicationFields.CURRENCY_MESSAGE)
+			message = "Enter a 3-letter currency code, such as USD")
 	private String salaryCurrency;
 
 	private SalaryPeriod salaryPeriod;
 
-	@Size(max = 20_000)
+	@Size(max = 20_000, message = "Use 20,000 characters or fewer")
 	private String notes;
 
-	@Size(max = 100_000)
+	@Size(max = 100_000, message = "Use 100,000 characters or fewer")
 	private String descriptionSnapshot;
 
 	private ApplicationStatus initialStatus;

@@ -72,6 +72,12 @@ class SecurityConfig {
 		return http.build();
 	}
 
+	/**
+	 * Where a sign-in lands when no page was saved (form login, registration, the brand link and
+	 * {@code /}). A user sent to the login page from a deep link still returns to that link.
+	 */
+	static final String HOME = "/dashboard";
+
 	/** Applied to every web page; Swagger UI needs inline scripts and styles, so it is exempt. */
 	static final String CONTENT_SECURITY_POLICY = "default-src 'self'; img-src 'self' data:; style-src 'self'; "
 			+ "script-src 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'";
@@ -91,7 +97,7 @@ class SecurityConfig {
 			.formLogin(form -> form
 				.loginPage("/login")
 				.usernameParameter("email")
-				.defaultSuccessUrl("/applications")
+				.defaultSuccessUrl(HOME)
 				.failureUrl("/login?error"))
 			.logout(logout -> logout.logoutUrl("/logout").logoutSuccessUrl("/login?logout"))
 			.requestCache(cache -> cache.requestCache(pageRequestCache()))

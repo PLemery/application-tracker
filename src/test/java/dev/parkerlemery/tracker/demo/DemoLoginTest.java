@@ -28,7 +28,9 @@ class DemoLoginTest {
 	void loginPageShowsDemoCredentialsOnlyWhenEnabled() {
 		MvcTestResult page = mvc.get().uri("/login").exchange();
 		assertThat(page).hasStatusOk();
-		assertThat(page).bodyText().doesNotContain("Try the demo").doesNotContain(DemoEnabled.EMAIL);
+		assertThat(page).bodyText().doesNotContain("Try the demo").doesNotContain(DemoEnabled.EMAIL)
+			.contains("<button type=\"submit\">Sign in</button>")
+			.contains("autofocus");
 	}
 
 	@Test
@@ -56,7 +58,18 @@ class DemoLoginTest {
 				.contains("Try the demo")
 				.contains(DemoEnabled.EMAIL)
 				.contains(DemoEnabled.PASSWORD)
+				.doesNotContain("Try the demo:")
 				.doesNotContain("style=\"");
+		}
+
+		@Test
+		void demoSignInIsThePrimaryButton() {
+			MvcTestResult page = mvc.get().uri("/login").exchange();
+			assertThat(page).bodyText()
+				.contains("<button type=\"submit\">Sign in to the demo</button>")
+				.contains("<button type=\"submit\" class=\"secondary outline\">Sign in</button>")
+				// The demo is the first thing offered, so the email field doesn't take focus.
+				.doesNotContain("autofocus");
 		}
 
 		@Test

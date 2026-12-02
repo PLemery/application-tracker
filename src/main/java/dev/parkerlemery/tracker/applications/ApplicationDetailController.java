@@ -4,7 +4,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.Arrays;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -108,7 +107,7 @@ class ApplicationDetailController {
 			@RequestParam(required = false) String status, @RequestParam(required = false) String expectedStatus,
 			@RequestParam(required = false) String statusDate, HttpServletRequest request,
 			HttpServletResponse response, Model model, RedirectAttributes redirect) {
-		return statusAction(userId, id, request, response, model, redirect, () -> {
+		return statusAction(userId, id, request, response, model, redirect, true, () -> {
 			ApplicationStatus to = parseStatus(status);
 			ApplicationStatus expected = expectedStatus == null ? null : parseStatus(expectedStatus);
 			Instant at = StatusDates.toInstant(statusDate, users.timezoneOf(userId), clock);
@@ -120,7 +119,7 @@ class ApplicationDetailController {
 	@PostMapping("/applications/{id}/status/undo")
 	String undo(@CurrentUserId long userId, @PathVariable long id, HttpServletRequest request,
 			HttpServletResponse response, Model model, RedirectAttributes redirect) {
-		return statusAction(userId, id, request, response, model, redirect, () -> {
+		return statusAction(userId, id, request, response, model, redirect, false, () -> {
 			statuses.undoLastChange(userId, id);
 			return UNDONE;
 		});
@@ -131,7 +130,7 @@ class ApplicationDetailController {
 	String correct(@CurrentUserId long userId, @PathVariable long id, @RequestParam(required = false) String status,
 			@RequestParam(required = false) String statusDate, HttpServletRequest request,
 			HttpServletResponse response, Model model, RedirectAttributes redirect) {
-		return statusAction(userId, id, request, response, model, redirect, () -> {
+		return statusAction(userId, id, request, response, model, redirect, true, () -> {
 			ApplicationStatus to = parseStatus(status);
 			Instant at = StatusDates.toInstant(statusDate, users.timezoneOf(userId), clock);
 			statuses.correctStatus(userId, id, to, at);
@@ -196,7 +195,7 @@ class ApplicationDetailController {
 	 * application is a 404 either way (thrown by the action or by re-reading the application).
 	 */
 	private String statusAction(long userId, long id, HttpServletRequest request, HttpServletResponse response,
-			Model model, RedirectAttributes redirect, Supplier<String> action) {
+			Model model, RedirectAttributes redirect, boolean offerUndo, Supplier<String> action) {
 		String message = null;
 		String error = null;
 		HttpStatus status = HttpStatus.OK;
@@ -224,6 +223,8 @@ class ApplicationDetailController {
 		addPanelModel(userId, id, model);
 		model.addAttribute("panelMessage", message);
 		model.addAttribute("panelError", error);
+		// After a move or a correction, offer Undo beside the confirmation (not after an undo itself).
+		model.addAttribute("panelUndo", error == null && offerUndo);
 		model.addAttribute("oobBadge", true);
 		response.setStatus(status.value());
 		return PANEL;
@@ -248,8 +249,8 @@ class ApplicationDetailController {
 		List<StatusChangeView> history = statuses.history(userId, id);
 		model.addAttribute("job", job);
 		model.addAttribute("transitions", StatusTransitions.allowedFrom(job.status()));
-		model.addAttribute("corrections",
-				Arrays.stream(ApplicationStatus.values()).filter(s -> s != job.status()).toList());
+		// Every status; the select defaults to the current one (th:selected in the template).
+		model.addAttribute("corrections", ApplicationStatus.values());
 		model.addAttribute("timeline", history.reversed());
 		model.addAttribute("undoableId", undoableId(history));
 		model.addAttribute("today", LocalDate.ofInstant(clock.instant(), users.timezoneOf(userId)).toString());

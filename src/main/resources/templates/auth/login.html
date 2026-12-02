@@ -6,31 +6,36 @@
   <article>
     <header>
       <h1>Sign in</h1>
+      <p class="app-lede">Track your job applications, their status history and how often employers reply.</p>
     </header>
     <p class="app-flash-error" role="alert" th:if="${loginError}" th:text="${loginError}">Invalid email or password.</p>
     <p class="app-flash-message" role="status" th:if="${loggedOut}">You have been signed out.</p>
-    <form th:action="@{/login}" method="post">
-      <label for="email">Email</label>
-      <input type="email" id="email" name="email" autocomplete="username" required autofocus>
-      <label for="password">Password</label>
-      <input type="password" id="password" name="password" autocomplete="current-password" required>
-      <button type="submit">Sign in</button>
-    </form>
+    <!--/* With the demo on, its one-click sign-in is the primary action; the account form is secondary. */-->
     <section class="app-demo" th:if="${demoEmail}" aria-labelledby="demo-heading">
       <h2 id="demo-heading">Try the demo</h2>
-      <p>Try the demo: <code th:text="${demoEmail}">demo@example.com</code> / <code th:text="${demoPassword}">password</code></p>
       <p class="app-muted">A shared sample account with made-up data. It resets every night.</p>
       <form th:action="@{/login}" method="post">
         <input type="hidden" name="email" th:value="${demoEmail}">
         <input type="hidden" name="password" th:value="${demoPassword}">
-        <button type="submit" class="secondary">Sign in to the demo</button>
+        <button type="submit">Sign in to the demo</button>
       </form>
+      <p class="app-muted app-demo-credentials"><code th:text="${demoEmail}">demo@example.com</code> /
+        <code th:text="${demoPassword}">password</code></p>
     </section>
+    <h2 class="app-auth-subhead" th:if="${demoEmail}">Your account</h2>
+    <form th:action="@{/login}" method="post">
+      <label for="email">Email</label>
+      <input type="email" id="email" name="email" autocomplete="username" required th:autofocus="${demoEmail == null}">
+      <label for="password">Password</label>
+      <input type="password" id="password" name="password" autocomplete="current-password" required>
+      <button type="submit" th:class="${demoEmail != null} ? 'secondary outline'">Sign in</button>
+    </form>
     <footer>
       <p th:if="${registrationEnabled}">No account yet? <a th:href="@{/register}">Create one</a>.</p>
       <p class="app-muted">Free hosting: the first load can take up to a minute.</p>
     </footer>
   </article>
 </main>
+<footer th:replace="~{layout :: footer}"></footer>
 </body>
 </html>

@@ -13,7 +13,7 @@
 
   <header class="app-page-header">
     <h1>Dashboard</h1>
-    <a th:href="@{/applications/new}" role="button" class="secondary">Add application</a>
+    <a th:unless="${empty}" th:href="@{/applications/new}" role="button">Add application</a>
   </header>
 
   <article th:if="${empty}" class="app-empty">
@@ -26,6 +26,7 @@
       <article class="app-stat">
         <p class="app-stat-label">Applied</p>
         <p class="app-stat-value" th:text="${funnel.applied()}">12</p>
+        <small class="app-muted">Applications that reached Applied or later</small>
       </article>
       <article class="app-stat" title="Responses to applications you marked as applied">
         <p class="app-stat-label">Response rate</p>
@@ -35,10 +36,12 @@
       <article class="app-stat">
         <p class="app-stat-label">Avg. reply time</p>
         <p class="app-stat-value" th:text="${averageReply}">4.0 days</p>
+        <small class="app-muted">From applying to the first reply</small>
       </article>
       <article class="app-stat">
         <p class="app-stat-label">Waiting</p>
         <p class="app-stat-value" th:text="${awaiting}">3</p>
+        <small class="app-muted">Still at Applied, with no reply yet</small>
       </article>
     </section>
 
@@ -47,7 +50,7 @@
         <h2>Funnel</h2>
         <div class="app-chart-box app-chart-funnel">
           <canvas id="funnel-chart" role="img"
-                  aria-label="Applications that reached each stage: applied, OA, interview, offer"></canvas>
+                  aria-label="Applications that reached each stage: applied, online assessment, interview, offer"></canvas>
         </div>
       </article>
       <article>
@@ -101,6 +104,7 @@
     </section>
   </div>
 </main>
+<footer th:replace="~{layout :: footer}"></footer>
 <th:block th:unless="${empty}">
 <script th:src="@{/vendor/chart-4.6.2.umd.min.js}" defer></script>
 <script th:src="@{/js/dashboard.js}" defer></script>

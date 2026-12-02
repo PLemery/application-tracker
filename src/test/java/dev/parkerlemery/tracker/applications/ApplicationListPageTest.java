@@ -88,7 +88,10 @@ class ApplicationListPageTest {
 			.containsPattern("<form[^>]*\\shx-push-url=\"true\"")
 			.contains("input changed delay:300ms")
 			.contains("hx-trigger=\"change\"")
-			.containsPattern("<button[^>]*type=\"submit\"");
+			.containsPattern("<button[^>]*type=\"submit\"")
+			// The chips are the status filter: no separate status select, and no role="search" pill.
+			.doesNotContain("<select name=\"status\"")
+			.doesNotContain("role=\"search\"");
 	}
 
 	@Test
@@ -103,7 +106,9 @@ class ApplicationListPageTest {
 			.contains("Plaid")
 			.doesNotContain("Stripe")
 			.doesNotContain("Ramp")
-			.containsPattern("<option[^>]*value=\"OA\"[^>]*selected");
+			.containsPattern("<a[^>]*class=\"app-chip status-oa\"[^>]*aria-current=\"true\"")
+			// Searching from a status keeps it: the form carries the status as a hidden field.
+			.contains("<input type=\"hidden\" name=\"status\" value=\"OA\">");
 
 		assertThat(page(u, "/applications?q=strip")).hasStatusOk()
 			.bodyText()
@@ -132,7 +137,14 @@ class ApplicationListPageTest {
 					+ "<span[^>]*>2</span>")
 			.containsPattern("href=\"/applications\\?status=OFFER&amp;q=eng&amp;sort=COMPANY\"[^>]*>\\s*Offer\\s*"
 					+ "<span[^>]*>0</span>")
-			.containsPattern("href=\"/applications\\?q=eng&amp;sort=COMPANY\"[^>]*>\\s*All\\s*<span[^>]*>3</span>");
+			// Counts follow the search: "Designer" doesn't match "eng", so All is 2 and Saved 0.
+			.containsPattern("href=\"/applications\\?status=SAVED&amp;q=eng&amp;sort=COMPANY\"[^>]*>\\s*Saved\\s*"
+					+ "<span[^>]*>0</span>")
+			.containsPattern("href=\"/applications\\?q=eng&amp;sort=COMPANY\"[^>]*>\\s*All\\s*<span[^>]*>2</span>");
+		assertThat(page(u, "/applications")).bodyText()
+			.containsPattern("href=\"/applications\\?status=SAVED&amp;sort=RECENT_ACTIVITY\"[^>]*>\\s*Saved\\s*"
+					+ "<span[^>]*>1</span>")
+			.containsPattern("href=\"/applications\\?sort=RECENT_ACTIVITY\"[^>]*>\\s*All\\s*<span[^>]*>3</span>");
 	}
 
 	@Test
@@ -223,8 +235,15 @@ class ApplicationListPageTest {
 		create(u, "Stripe", "Backend Engineer", ApplicationStatus.APPLIED);
 		assertThat(page(u, "/applications?status=OFFER")).hasStatusOk()
 			.bodyText()
-			.contains("No applications match these filters")
+			.contains("No Offer applications.")
 			.doesNotContain("No applications yet");
+		// A search that matches nothing still knows the user has applications.
+		assertThat(page(u, "/applications?status=REJECTED&q={q}", "Pinegrove <b>")).hasStatusOk()
+			.bodyText()
+			.contains("No Rejected applications match \u201cPinegrove &lt;b&gt;\u201d.")
+			.doesNotContain("No applications yet");
+		assertThat(page(u, "/applications?q=Pinegrove")).bodyText()
+			.contains("No applications match \u201cPinegrove\u201d.");
 	}
 
 	@Test

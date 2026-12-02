@@ -53,7 +53,7 @@ class WebAuthTest {
 
 	private MockHttpSession loggedInSession(TestUsers.TestUser user) {
 		MvcTestResult login = formLogin(user.email(), user.password(), null);
-		assertThat(login).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications");
+		assertThat(login).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/dashboard");
 		return sessionOf(login);
 	}
 
@@ -67,6 +67,7 @@ class WebAuthTest {
 		assertThat(page).hasStatusOk();
 		assertThat(page).bodyText()
 			.contains("Free hosting: the first load can take up to a minute.")
+			.contains("Track your job applications, their status history and how often employers reply.")
 			.contains("name=\"email\"")
 			.contains("name=\"password\"")
 			.contains("name=\"_csrf\"")
@@ -91,10 +92,20 @@ class WebAuthTest {
 	}
 
 	@Test
-	void formLoginSuccessRedirectsToApplications() {
+	void formLoginSuccessRedirectsToDashboard() {
 		TestUsers.TestUser user = testUsers.create();
 		assertThat(formLogin(user.email(), user.password(), null)).hasStatus(HttpStatus.FOUND)
-			.hasRedirectedUrl("/applications");
+			.hasRedirectedUrl("/dashboard");
+	}
+
+	@Test
+	void formLoginAfterADeepLinkReturnsToThatLink() {
+		TestUsers.TestUser user = testUsers.create();
+		MvcTestResult denied = mvc.get().uri("/resumes").exchange();
+		assertThat(redirectOf(denied)).endsWith("/login");
+		MvcTestResult login = formLogin(user.email(), user.password(), sessionOf(denied));
+		assertThat(login).hasStatus(HttpStatus.FOUND);
+		assertThat(redirectOf(login)).contains("/resumes").doesNotContain("/dashboard");
 	}
 
 	@Test
@@ -152,10 +163,10 @@ class WebAuthTest {
 	}
 
 	@Test
-	void rootRedirectsToApplicationsWhenLoggedIn() {
+	void rootRedirectsToDashboardWhenLoggedIn() {
 		MockHttpSession session = loggedInSession(testUsers.create());
 		assertThat(mvc.get().uri("/").session(session)).hasStatus(HttpStatus.FOUND)
-			.hasRedirectedUrl("/applications");
+			.hasRedirectedUrl("/dashboard");
 	}
 
 	@Test
@@ -261,6 +272,27 @@ class WebAuthTest {
 	}
 
 	@Test
+	void navMarksTheCurrentSectionAndMovesApiDocsToTheFooter() throws Exception {
+		MockHttpSession session = loggedInSession(testUsers.create());
+		String resumes = mvc.get().uri("/resumes").session(session).exchange().getResponse().getContentAsString();
+		assertThat(resumes)
+			.contains("<a href=\"/resumes\" aria-current=\"page\">Resumes</a>")
+			.contains("<a href=\"/applications\">Applications</a>")
+			.contains("<a href=\"/dashboard\">Dashboard</a>")
+			// The brand link goes home (the dashboard) and is never marked current.
+			.contains("<a href=\"/dashboard\"><strong>Application Tracker</strong></a>")
+			.containsPattern("<footer[^>]*class=\"container app-footer\">\\s*<a href=\"/swagger-ui.html\">API docs</a>");
+		assertThat(resumes.substring(resumes.indexOf("<nav"), resumes.indexOf("</nav>"))).doesNotContain("swagger");
+
+		String newForm = mvc.get().uri("/applications/new").session(session).exchange().getResponse()
+			.getContentAsString();
+		assertThat(newForm).contains("<a href=\"/applications\" aria-current=\"page\">Applications</a>")
+			.contains("<a href=\"/resumes\">Resumes</a>");
+		assertThat(mvc.get().uri("/dashboard").session(session)).bodyText()
+			.contains("<a href=\"/dashboard\" aria-current=\"page\">Dashboard</a>");
+	}
+
+	@Test
 	void registerPageRendersTimezoneChoices() {
 		MvcTestResult page = mvc.get().uri("/register").exchange();
 		assertThat(page).hasStatusOk();
@@ -284,7 +316,7 @@ class WebAuthTest {
 		MvcTestResult result = mvc.post().uri("/register").session(session).with(csrf())
 			.param("email", email).param("password", "long-enough-pw").param("timezone", "America/Chicago")
 			.exchange();
-		assertThat(result).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications");
+		assertThat(result).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/dashboard");
 
 		MockHttpSession after = sessionOf(result);
 		assertThat(after.getId()).isNotEqualTo(sessionIdBefore);
@@ -295,7 +327,7 @@ class WebAuthTest {
 
 		// The follow-up request with only the session is authenticated: not redirected to /login.
 		MvcTestResult followUp = mvc.get().uri("/").session(after).exchange();
-		assertThat(followUp).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications");
+		assertThat(followUp).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/dashboard");
 		assertThat(mvc.get().uri("/applications").session(after)).hasStatusOk();
 		assertThat(mvc.get().uri("/test-support/layout").session(after)).hasStatusOk().bodyText().contains(email);
 	}
@@ -307,7 +339,7 @@ class WebAuthTest {
 			.param("email", email).param("password", "long-enough-pw").param("timezone", "OTHER")
 			.param("otherTimezone", "Europe/Berlin")
 			.exchange();
-		assertThat(result).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications");
+		assertThat(result).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/dashboard");
 	}
 
 	@Test

@@ -62,9 +62,10 @@
           <small class="app-field-error" th:if="${#fields.hasErrors('fileUrl')}" th:errors="*{fileUrl}">Invalid</small>
         </label>
       </div>
-      <button type="submit">Add resume</button>
+      <button type="submit" class="app-auto">Add resume</button>
     </form>
   </section>
 </main>
+<footer th:replace="~{layout :: footer}"></footer>
 </body>
 </html>

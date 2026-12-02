@@ -43,7 +43,17 @@
         <th:block th:if="${oobBadge}"><th:block th:replace="~{:: status-badge}"></th:block></th:block>
         <h2 id="status-heading">Status</h2>
         <p class="app-flash-error" role="alert" th:if="${panelError}" th:text="${panelError}">This application is now OA.</p>
-        <p class="app-panel-message" role="status" th:if="${panelMessage}" th:text="${panelMessage}">Status changed</p>
+        <!--/* After a move or correction, Undo sits beside the confirmation. It reverts the same row as the
+               timeline's Undo (undoableId), through the same route. */-->
+        <div class="app-panel-message-row" th:if="${panelMessage}">
+          <p class="app-panel-message" role="status" th:text="${panelMessage}">Status changed</p>
+          <form th:if="${panelUndo == true and undoableId != null}" class="app-inline-form"
+                th:action="@{/applications/{id}/status/undo(id=${job.id()})}" method="post"
+                th:attr="hx-post=@{/applications/{id}/status/undo(id=${job.id()})}"
+                hx-target="#status-panel" hx-swap="outerHTML">
+            <button type="submit" class="secondary outline app-small">Undo</button>
+          </form>
+        </div>
 
         <form th:unless="${transitions.isEmpty()}" class="app-status-form"
               th:action="@{/applications/{id}/status(id=${job.id()})}" method="post"
@@ -54,9 +64,13 @@
             When did this happen?
             <input type="date" name="statusDate" th:value="${today}" th:max="${today}">
           </label>
+          <!--/* Forward moves are outlined; closing moves (Rejected, Ghosted, Withdrawn) are quieter. */-->
+          <p class="app-status-move-label">Move to:</p>
           <div class="app-status-buttons">
-            <button type="submit" name="status" class="outline" th:each="s : ${transitions}"
-                    th:value="${s.name()}" th:text="${s.label()}">Interview</button>
+            <button type="submit" name="status" th:each="s : ${transitions}"
+                    th:class="${s.closing()} ? 'secondary outline' : 'outline'"
+                    th:value="${s.name()}" th:text="${s.label()}"
+                    th:title="${s.description() != s.label()} ? ${s.description()}">Interview</button>
           </div>
         </form>
         <p th:if="${transitions.isEmpty()}" class="app-muted">
@@ -74,7 +88,9 @@
               <label>
                 Actual status
                 <select name="status">
-                  <option th:each="s : ${corrections}" th:value="${s.name()}" th:text="${s.label()}">Interview</option>
+                  <option th:each="s : ${corrections}" th:value="${s.name()}"
+                          th:selected="${s == job.status()}"
+                          th:text="${s.description()}">Interview</option>
                 </select>
               </label>
               <label>
@@ -82,7 +98,7 @@
                 <input type="date" name="statusDate" th:value="${today}" th:max="${today}">
               </label>
             </div>
-            <button type="submit" class="secondary">Save correction</button>
+            <button type="submit" class="secondary outline app-auto">Save correction</button>
           </form>
         </details>
 
@@ -94,7 +110,7 @@
             <span class="app-timeline-change"
                   th:text="${row.oldStatus() == null} ? ${'Created as ' + row.newStatus().label()}
                            : ${row.oldStatus().label() + ' → ' + row.newStatus().label()}">Applied → Interview</span>
-            <span class="app-tag" th:if="${row.undo()}">Undo</span>
+            <span class="app-tag app-tag-undo" th:if="${row.undo()}">Undo</span>
             <span class="app-tag" th:if="${row.correction()}">Corrected</span>
             <span class="app-tag" th:if="${row.changedBy().name() != 'MANUAL'}"
                   th:text="${'by ' + #strings.toLowerCase(row.changedBy().name())}">by email</span>
@@ -103,7 +119,7 @@
                   th:action="@{/applications/{id}/status/undo(id=${job.id()})}" method="post"
                   th:attr="hx-post=@{/applications/{id}/status/undo(id=${job.id()})}"
                   hx-target="#status-panel" hx-swap="outerHTML">
-              <button type="submit" class="secondary outline app-small">Undo</button>
+              <button type="submit" class="secondary outline app-small" aria-label="Undo this change">Undo</button>
             </form>
           </li>
         </ol>
@@ -188,7 +204,7 @@
                         th:aria-invalid="${#fields.hasErrors('notes')} ? 'true'"></textarea>
               <small class="app-field-error" th:if="${#fields.hasErrors('notes')}" th:errors="*{notes}">Too long</small>
             </label>
-            <button type="submit">Add interview</button>
+            <button type="submit" class="app-auto">Add interview</button>
           </form>
         </details>
       </section>
@@ -247,12 +263,13 @@
                 <small class="app-field-error" th:if="${#fields.hasErrors('linkedinUrl')}" th:errors="*{linkedinUrl}">Invalid</small>
               </label>
             </div>
-            <button type="submit">Add contact</button>
+            <button type="submit" class="app-auto">Add contact</button>
           </form>
         </details>
       </section>
     </div>
   </div>
 </main>
+<footer th:replace="~{layout :: footer}"></footer>
 </body>
 </html>
