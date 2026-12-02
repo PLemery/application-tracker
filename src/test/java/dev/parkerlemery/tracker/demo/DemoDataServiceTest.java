@@ -11,12 +11,14 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
@@ -80,6 +82,9 @@ class DemoDataServiceTest {
 
 	@Autowired
 	ContactService contacts;
+
+	@Autowired
+	PasswordEncoder passwordEncoder;
 
 	private long demoUserId() {
 		return jdbc.sql("SELECT id FROM users WHERE lower(email) = ?").param(DemoEnabled.EMAIL)
@@ -308,12 +313,69 @@ class DemoDataServiceTest {
 		resumes.create(real.id(), new ResumeRequest("Backend v1", null));
 		Map<String, Object> before = rowCounts(real.id());
 
-		assertThatThrownBy(() -> demoData.reset(real.email())).isInstanceOf(IllegalStateException.class)
+		assertThatThrownBy(() -> demoData.reset(real.email(), DemoEnabled.PASSWORD)).isInstanceOf(IllegalStateException.class)
 			.hasMessageContaining("is not a demo account");
 
 		assertThat(rowCounts(real.id())).isEqualTo(before).containsEntry("resumes", 1L);
 		assertThat(jdbc.sql("SELECT is_demo FROM users WHERE id = ?").param(real.id()).query(Boolean.class).single())
 			.isFalse();
+	}
+
+	@Test
+	void resetWithARotatedPasswordSignsInWithTheNewOneOnly() {
+		String email = "demo-rotate-" + UUID.randomUUID() + "@test.local";
+		demoData.reset(email, "first-demo-password-A");
+		assertThat(formLogin(email, "first-demo-password-A")).hasRedirectedUrl("/dashboard");
+
+		demoData.reset(email, "second-demo-password-B");
+
+		assertThat(formLogin(email, "second-demo-password-B")).hasStatus(HttpStatus.FOUND)
+			.hasRedirectedUrl("/dashboard");
+		assertThat(formLogin(email, "first-demo-password-A")).hasRedirectedUrl("/login?error");
+	}
+
+	@Test
+	void syncPasswordUpdatesOnlyWhenItDiffers() {
+		String email = "demo-sync-" + UUID.randomUUID() + "@test.local";
+		demoData.reset(email, "first-demo-password-A");
+		assertThat(demoData.syncPassword(email, "first-demo-password-A")).isFalse();
+
+		assertThat(demoData.syncPassword(email, "second-demo-password-B")).isTrue();
+
+		assertThat(formLogin(email, "second-demo-password-B")).hasRedirectedUrl("/dashboard");
+		assertThat(formLogin(email, "first-demo-password-A")).hasRedirectedUrl("/login?error");
+	}
+
+	@Test
+	void initializerSyncsAnExistingDemoUsersPasswordWithoutReseeding() throws Exception {
+		demoData.reset();
+		long userId = demoUserId();
+		var idsBefore = jdbc.sql("SELECT id FROM applications WHERE user_id = ? ORDER BY id").param(userId)
+			.query(Long.class)
+			.list();
+		// As if the account was seeded under an older APP_DEMO_PASSWORD.
+		jdbc.sql("UPDATE users SET password_hash = ? WHERE id = ?")
+			.param(passwordEncoder.encode("an-older-demo-password"))
+			.param(userId)
+			.update();
+		assertThat(formLogin(DemoEnabled.EMAIL, DemoEnabled.PASSWORD)).hasRedirectedUrl("/login?error");
+
+		initializer.run(null);
+
+		assertThat(formLogin(DemoEnabled.EMAIL, DemoEnabled.PASSWORD)).hasStatus(HttpStatus.FOUND)
+			.hasRedirectedUrl("/dashboard");
+		assertThat(jdbc.sql("SELECT id FROM applications WHERE user_id = ? ORDER BY id").param(userId)
+			.query(Long.class)
+			.list()).isEqualTo(idsBefore);
+	}
+
+	@Test
+	void syncPasswordRefusesANonDemoAccount() {
+		TestUser real = testUsers.create();
+		assertThatThrownBy(() -> demoData.syncPassword(real.email(), "some-other-password"))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("is not a demo account");
+		assertThat(formLogin(real.email(), real.password())).hasRedirectedUrl("/dashboard");
 	}
 
 }

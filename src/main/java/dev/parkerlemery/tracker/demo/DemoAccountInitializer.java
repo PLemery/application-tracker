@@ -9,9 +9,11 @@ import org.springframework.stereotype.Component;
 import dev.parkerlemery.tracker.common.AppProperties;
 
 /**
- * Seeds the demo account on startup when the demo is on and the account doesn't exist yet, so a
- * fresh deploy has it before the first nightly reset. Never fails startup: any failure (for example
- * losing a race with another instance on the unique email index) rolls back and is logged.
+ * When the demo is on: seeds the demo account on startup if it doesn't exist yet, so a fresh
+ * deploy has it before the first scheduled reset; otherwise syncs its password with the configured
+ * one, so rotating {@code APP_DEMO_PASSWORD} works as soon as the redeploy starts. Never fails
+ * startup: any failure (for example losing a race with another instance on the unique email index)
+ * rolls back and is logged.
  */
 @Component
 class DemoAccountInitializer implements ApplicationRunner {
@@ -29,10 +31,16 @@ class DemoAccountInitializer implements ApplicationRunner {
 
 	@Override
 	public void run(ApplicationArguments args) {
-		if (!properties.demo().enabled() || demoData.demoUserExists()) {
+		if (!properties.demo().enabled()) {
 			return;
 		}
 		try {
+			if (demoData.demoUserExists()) {
+				if (demoData.syncPassword()) {
+					log.info("Updated the demo account's password to the configured one");
+				}
+				return;
+			}
 			int created = demoData.reset();
 			log.info("Seeded the demo account with {} applications", created);
 		}

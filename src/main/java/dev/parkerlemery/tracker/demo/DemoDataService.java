@@ -116,13 +116,16 @@ public class DemoDataService {
 	 */
 	@Transactional
 	public int reset() {
-		return reset(properties.demo().email());
+		return reset(properties.demo().email(), properties.demo().password());
 	}
 
-	/** {@link #reset()} for the account with this email; package-private so tests can aim it elsewhere. */
+	/**
+	 * {@link #reset()} for the account with this email and password; package-private so tests can
+	 * aim it elsewhere.
+	 */
 	@Transactional
-	int reset(String email) {
-		long userId = demoUserId(email);
+	int reset(String email, String password) {
+		long userId = demoUserId(email, password);
 		entityManager.createQuery("DELETE FROM JobApplication a WHERE a.userId = :userId")
 			.setParameter("userId", userId)
 			.executeUpdate();
@@ -136,14 +139,39 @@ public class DemoDataService {
 		return seed(userId);
 	}
 
-	private long demoUserId(String email) {
-		User user = userRepository.findByEmailIgnoreCase(email.trim())
-			.orElseGet(() -> users.createDemoUser(email, properties.demo().password()));
+	/**
+	 * Re-encodes the existing demo account's password when it no longer matches the configured
+	 * one. Returns whether it changed; false when the account doesn't exist.
+	 */
+	@Transactional
+	public boolean syncPassword() {
+		return syncPassword(properties.demo().email(), properties.demo().password());
+	}
+
+	@Transactional
+	boolean syncPassword(String email, String password) {
+		return userRepository.findByEmailIgnoreCase(email.trim())
+			.map(user -> users.syncDemoPassword(requireDemo(user).getId(), password))
+			.orElse(false);
+	}
+
+	/** Finds or creates the demo user; an existing one gets the configured password (rotation). */
+	private long demoUserId(String email, String password) {
+		User user = userRepository.findByEmailIgnoreCase(email.trim()).orElse(null);
+		if (user == null) {
+			return users.createDemoUser(email, password).getId();
+		}
+		long userId = requireDemo(user).getId();
+		users.syncDemoPassword(userId, password);
+		return userId;
+	}
+
+	/** Never wipe (or re-password) a real account that happens to use the configured demo email. */
+	private static User requireDemo(User user) {
 		if (!user.isDemo()) {
-			// Never wipe a real account that happens to use the configured demo email.
 			throw new IllegalStateException("The account " + user.getEmail() + " exists but is not a demo account");
 		}
-		return user.getId();
+		return user;
 	}
 
 	private int seed(long userId) {

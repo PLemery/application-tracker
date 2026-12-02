@@ -120,7 +120,7 @@ Registration is off in production. To create the one real account:
 | `APP_JWT_SECRET` | Render → Environment → **Generate** a new value (or paste `openssl rand -base64 48`), save. | Redeploys. Existing API tokens (JWTs) stop working; clients log in again. Web sessions also end, because the redeploy restarts the app (sessions are in memory). |
 | `APP_JOBS_TOKEN` | `openssl rand -hex 32`; set it in Render **and** in the GitHub secret `JOBS_TOKEN`. | Until both match, scheduled jobs get 401. |
 | Neon password | Neon → Roles → reset password; update `SPRING_DATASOURCE_PASSWORD` in Render. | Redeploys; the app fails its health check until the new value is in. |
-| `APP_DEMO_PASSWORD` | Set any value of 10+ characters in Render. | Takes effect at the next `demo-reset` run (or reset it via the workflow). |
+| `APP_DEMO_PASSWORD` | Set any value of 10+ characters in Render. | Render redeploys, and the app re-encodes the demo account's password on startup, so the login page's demo button works right away. The next `demo-reset` run also syncs it. |
 
 Never commit any of these. `.env` is git-ignored and `.env.example` lists names only.
 

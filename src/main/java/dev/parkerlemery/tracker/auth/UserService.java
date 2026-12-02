@@ -42,6 +42,27 @@ public class UserService {
 		return create(email, rawPassword, null, true);
 	}
 
+	/**
+	 * Makes the demo account's stored password match the configured one, so rotating
+	 * {@code APP_DEMO_PASSWORD} takes effect on the next start or reset (the login page always shows
+	 * and posts the configured value). Re-encodes only when it differs. Returns whether it changed.
+	 */
+	@Transactional
+	public boolean syncDemoPassword(long userId, String rawPassword) {
+		User user = users.findById(userId).orElseThrow(() -> new NotFoundException("User"));
+		if (!user.isDemo()) {
+			throw new IllegalStateException("The account " + user.getEmail() + " is not a demo account");
+		}
+		if (rawPassword != null && passwordEncoder.matches(rawPassword, user.getPasswordHash())) {
+			return false;
+		}
+		validatePassword(rawPassword);
+		user.changePasswordHash(passwordEncoder.encode(rawPassword));
+		// Flush now: the demo reset clears the persistence context right after this call.
+		users.flush();
+		return true;
+	}
+
 	@Transactional(readOnly = true)
 	public ZoneId timezoneOf(long userId) {
 		return users.findById(userId)

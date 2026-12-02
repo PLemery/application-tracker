@@ -67,4 +67,8 @@ public class User {
 		return createdAt;
 	}
 
+	void changePasswordHash(String passwordHash) {
+		this.passwordHash = passwordHash;
+	}
+
 }
