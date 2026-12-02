@@ -115,9 +115,10 @@ class WebAuthTest {
 	}
 
 	@Test
-	void appJsShowsAGenericErrorForFailedHtmxRequestsExceptUnauthorized() {
+	void appJsShowsAGenericErrorForFailedOrUnsentHtmxRequestsExceptUnauthorized() {
 		assertThat(mvc.get().uri("/js/app.js")).bodyText()
 			.contains("document.addEventListener(\"htmx:responseError\"")
+			.contains("document.addEventListener(\"htmx:sendError\"")
 			.contains("Something went wrong. Reload the page and try again.")
 			.contains("xhr.status === 401")
 			.contains("app-flash-error")
@@ -268,11 +269,11 @@ class WebAuthTest {
 	}
 
 	@Test
-	void emailWideBackstopLocksAfterFiftyFailuresFromManyIps() {
+	void emailWideBackstopLocksAfterTwoHundredFailuresFromManyIps() {
 		TestUsers.TestUser user = testUsers.create();
-		for (int i = 0; i < 50; i++) {
-			// Two per address, well under the per-IP limit.
-			assertThat(apiLogin(user.email(), "wrong-password", "10.1.0." + (i / 2)))
+		for (int i = 0; i < 200; i++) {
+			// Four per address, under the per-IP limit.
+			assertThat(apiLogin(user.email(), "wrong-password", "10.1.0." + (i / 4)))
 				.hasStatus(HttpStatus.UNAUTHORIZED);
 		}
 		MvcTestResult locked = apiLogin(user.email(), user.password(), "192.0.2.99");

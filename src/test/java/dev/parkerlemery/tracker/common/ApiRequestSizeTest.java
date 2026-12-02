@@ -13,7 +13,7 @@ import dev.parkerlemery.tracker.IntegrationTest;
 import dev.parkerlemery.tracker.support.ApiAuth;
 import dev.parkerlemery.tracker.support.TestUsers;
 
-/** The API chain refuses bodies over 256 KB with a 413 ProblemDetail; the pages are unaffected. */
+/** The API chain refuses bodies over 1 MB with a 413 ProblemDetail; the pages are unaffected. */
 @IntegrationTest
 class ApiRequestSizeTest {
 
@@ -49,6 +49,19 @@ class ApiRequestSizeTest {
 			.exchange();
 
 		assertThat(result).hasStatus(HttpStatus.CONTENT_TOO_LARGE);
+	}
+
+	@Test
+	void maximumLengthDescriptionWrittenAsJsonEscapesFitsUnderTheCap() {
+		// 100,000 characters (the field's limit) of non-ASCII text, each sent as a six-byte \\u escape:
+		// about 600 KB, which a 256 KB cap used to refuse.
+		String escaped = "\\u00e9".repeat(100_000);
+		MvcTestResult result = mvc.post().uri("/api/v1/applications").with(apiAuth.bearer(testUsers.create()))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"companyName\":\"Acme\",\"title\":\"Engineer\",\"descriptionSnapshot\":\"" + escaped + "\"}")
+			.exchange();
+
+		assertThat(result).hasStatus(HttpStatus.CREATED);
 	}
 
 	@Test

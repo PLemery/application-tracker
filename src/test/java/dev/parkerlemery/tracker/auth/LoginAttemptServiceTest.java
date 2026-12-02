@@ -38,6 +38,14 @@ class LoginAttemptServiceTest {
 		}
 	}
 
+	/** {@code failures} failures, four per address ({@code prefix} + n), one second apart. */
+	private void spread(int failures, String prefix) {
+		for (int i = 0; i < failures; i++) {
+			service.recordFailure(EMAIL, prefix + (i / 4));
+			clock.advance(Duration.ofSeconds(1));
+		}
+	}
+
 	@Test
 	void locksAfterFiveFailuresWithinFifteenMinutes() {
 		fail(4);
@@ -55,16 +63,18 @@ class LoginAttemptServiceTest {
 	}
 
 	@Test
-	void emailWideBackstopLocksEveryIpAfterFiftyFailuresFromManyIps() {
+	void emailWideBackstopIsTwoHundred() {
+		assertThat(LoginAttemptService.MAX_EMAIL_FAILURES).isEqualTo(200);
+	}
+
+	@Test
+	void emailWideBackstopLocksEveryIpAfterTwoHundredFailuresFromManyIps() {
 		// Four failures from each address never trips the per-IP lock...
-		for (int i = 0; i < 12; i++) {
-			fail(4, "10.0.0." + i);
-		}
-		fail(1, "10.0.1.1");
-		assertThat(service.isLocked(EMAIL, IP_B)).as("49 failures").isFalse();
-		fail(1, "10.0.1.2");
-		// ...but the fiftieth across all of them locks the email from anywhere.
-		assertThat(service.isLocked(EMAIL, IP_B)).as("50 failures").isTrue();
+		spread(LoginAttemptService.MAX_EMAIL_FAILURES - 1, "10.0.0.");
+		assertThat(service.isLocked(EMAIL, IP_B)).as("199 failures").isFalse();
+		service.recordFailure(EMAIL, "10.0.9.9");
+		// ...but the two hundredth across all of them locks the email from anywhere.
+		assertThat(service.isLocked(EMAIL, IP_B)).as("200 failures").isTrue();
 		assertThat(service.isLocked("other@test.local", IP_B)).isFalse();
 		clock.advance(LoginAttemptService.LOCK_DURATION);
 		assertThat(service.isLocked(EMAIL, IP_B)).isFalse();
@@ -72,13 +82,9 @@ class LoginAttemptServiceTest {
 
 	@Test
 	void backstopIgnoresFailuresOutsideTheWindow() {
-		for (int i = 0; i < 10; i++) {
-			fail(4, "10.0.0." + i);
-		}
+		spread(150, "10.0.0.");
 		clock.advance(Duration.ofMinutes(16));
-		for (int i = 0; i < 4; i++) {
-			fail(4, "10.0.2." + i);
-		}
+		spread(150, "10.0.2.");
 		assertThat(service.isLocked(EMAIL, IP_B)).isFalse();
 	}
 
@@ -124,11 +130,9 @@ class LoginAttemptServiceTest {
 
 	@Test
 	void successDoesNotResetTheEmailWideBackstop() {
-		for (int i = 0; i < 12; i++) {
-			fail(4, "10.0.0." + i);
-		}
+		spread(LoginAttemptService.MAX_EMAIL_FAILURES - 1, "10.0.0.");
 		service.recordSuccess(EMAIL, IP_B);
-		fail(2, "10.0.1.1");
+		service.recordFailure(EMAIL, "10.0.9.9");
 		assertThat(service.isLocked(EMAIL, IP_B)).isTrue();
 	}
 
@@ -147,7 +151,7 @@ class LoginAttemptServiceTest {
 	@Test
 	void enabledDemoEmailIsNeverLockedButOthersStillAre() {
 		LoginAttemptService withDemo = new LoginAttemptService(clock, demo(true));
-		for (int i = 0; i < 60; i++) {
+		for (int i = 0; i < 210; i++) {
 			withDemo.recordFailure(" DEMO@example.COM ", IP_A);
 			withDemo.recordFailure(EMAIL, IP_A);
 		}

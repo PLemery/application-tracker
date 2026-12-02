@@ -50,6 +50,10 @@ class ProdProfileStartupTest {
 			assertThat(ctx.getEnvironment().getProperty("spring.datasource.hikari.maximum-pool-size")).isEqualTo("4");
 			assertThat(ctx.getEnvironment().getProperty("server.servlet.session.cookie.secure")).isEqualTo("true");
 			assertThat(ctx.getEnvironment().getProperty("server.servlet.session.cookie.same-site")).isEqualTo("lax");
+			// Tomcat's RemoteIpValve (right-most untrusted X-Forwarded-For hop), not Spring's left-most one.
+			assertThat(ctx.getEnvironment().getProperty("server.request.header.forwarded.strategy"))
+				.isEqualTo("web-server");
+			assertThat(ctx.getEnvironment().getProperty("server.forward-headers-strategy")).isNull();
 			assertThat(ctx.getEnvironment().getProperty("spring.docker.compose.enabled")).isEqualTo("false");
 		}
 	}

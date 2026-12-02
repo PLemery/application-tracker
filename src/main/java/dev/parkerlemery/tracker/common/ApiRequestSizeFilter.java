@@ -1,6 +1,10 @@
 package dev.parkerlemery.tracker.common;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ReadListener;
@@ -23,9 +27,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
  */
 public class ApiRequestSizeFilter extends OncePerRequestFilter {
 
-	public static final int MAX_BYTES = 256 * 1024;
+	public static final int MAX_BYTES = 1024 * 1024;
 
-	static final String DETAIL = "The request body is too large. The limit is 256 KB.";
+	static final String DETAIL = "The request body is too large. The limit is 1 MB.";
 
 	private static final String BODY = """
 			{"type":"about:blank","title":"Content Too Large","status":413,"detail":"%s"}""".formatted(DETAIL);
@@ -55,12 +59,35 @@ public class ApiRequestSizeFilter extends OncePerRequestFilter {
 
 		private ServletInputStream stream;
 
+		private BufferedReader reader;
+
 		BoundedRequest(HttpServletRequest request) {
 			super(request);
 		}
 
 		@Override
 		public ServletInputStream getInputStream() throws IOException {
+			if (reader != null) {
+				throw new IllegalStateException("getReader() has already been called for this request");
+			}
+			return boundedStream();
+		}
+
+		/** Decodes the bounded stream, so the cap holds however the body is read. */
+		@Override
+		public BufferedReader getReader() throws IOException {
+			if (reader == null) {
+				if (stream != null) {
+					throw new IllegalStateException("getInputStream() has already been called for this request");
+				}
+				String encoding = getCharacterEncoding();
+				Charset charset = encoding == null ? StandardCharsets.ISO_8859_1 : Charset.forName(encoding);
+				reader = new BufferedReader(new InputStreamReader(boundedStream(), charset));
+			}
+			return reader;
+		}
+
+		private ServletInputStream boundedStream() throws IOException {
 			if (stream == null) {
 				stream = new BoundedInputStream(super.getInputStream());
 			}

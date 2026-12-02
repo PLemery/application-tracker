@@ -10,7 +10,15 @@ spring:
       enabled: false
 
 server:
-  forward-headers-strategy: framework
+  # Tomcat's RemoteIpValve handles X-Forwarded-* (Boot 4.2's name for the deprecated
+  # forward-headers-strategy: native). It trusts only the internal-proxy ranges (10/8, 172.16/12,
+  # 192.168/16, 100.64/10, 127/8, ...) and takes the right-most untrusted X-Forwarded-For hop as the
+  # client IP, so a client can't pick its own address by sending the header (the login lockout keys
+  # on it). Spring's "framework" filter would trust the left-most, client-supplied value.
+  request:
+    header:
+      forwarded:
+        strategy: web-server
   servlet:
     session:
       cookie:

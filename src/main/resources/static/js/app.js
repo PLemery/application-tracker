@@ -20,6 +20,11 @@ document.addEventListener("htmx:responseError", function (event) {
   showFlashError(HTMX_ERROR_MESSAGE);
 });
 
+// No response at all: the network dropped, or the free instance is still waking up.
+document.addEventListener("htmx:sendError", function () {
+  showFlashError(HTMX_ERROR_MESSAGE);
+});
+
 // Shows the message in the page's flash area (layout :: flash), reusing its styling; repeated
 // errors reuse the same element instead of stacking.
 function showFlashError(text) {

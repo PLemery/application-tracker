@@ -22,7 +22,9 @@ import dev.parkerlemery.tracker.common.AppProperties;
  * own address can't lock the owner out everywhere.</li>
  * <li>{@value #MAX_EMAIL_FAILURES} failures for one email from any IPs within {@link #WINDOW} lock
  * the email everywhere for {@link #LOCK_DURATION}: a backstop against guessing spread over many
- * addresses.</li>
+ * addresses. It is set high on purpose: anyone can trip it for any email, which locks the owner out,
+ * so a low value would make that cheap. Guessing stays bounded anyway: each attempt costs a bcrypt
+ * check, passwords have at least 10 characters, and 200 tries per 15 minutes is under 20,000 a day.</li>
  * </ul>
  * The check doesn't depend on whether the email has an account, so a lock looks the same for
  * unknown and existing emails. In memory, so it resets on restart and is per instance, which is
@@ -36,7 +38,7 @@ public class LoginAttemptService {
 
 	static final int MAX_FAILURES = 5;
 
-	static final int MAX_EMAIL_FAILURES = 50;
+	static final int MAX_EMAIL_FAILURES = 200;
 
 	static final Duration WINDOW = Duration.ofMinutes(15);
 

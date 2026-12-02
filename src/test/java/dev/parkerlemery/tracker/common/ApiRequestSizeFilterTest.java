@@ -3,6 +3,7 @@ package dev.parkerlemery.tracker.common;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.Writer;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import jakarta.servlet.FilterChain;
@@ -61,6 +62,15 @@ class ApiRequestSizeFilterTest {
 	@Test
 	void chunkedBodyOverTheCapFailsWhileReading() {
 		FilterChain readAll = (req, res) -> req.getInputStream().readAllBytes();
+
+		assertThatThrownBy(() -> filter.doFilter(chunked(ApiRequestSizeFilter.MAX_BYTES + 1),
+				new MockHttpServletResponse(), readAll))
+			.isInstanceOf(ApiRequestSizeFilter.TooLargeException.class);
+	}
+
+	@Test
+	void chunkedBodyOverTheCapFailsWhenReadThroughTheReaderToo() {
+		FilterChain readAll = (req, res) -> req.getReader().transferTo(Writer.nullWriter());
 
 		assertThatThrownBy(() -> filter.doFilter(chunked(ApiRequestSizeFilter.MAX_BYTES + 1),
 				new MockHttpServletResponse(), readAll))
