@@ -6,7 +6,7 @@ import dev.parkerlemery.tracker.common.ConflictException;
 public class InvalidTransitionException extends ConflictException {
 
 	public InvalidTransitionException(ApplicationStatus from, ApplicationStatus to) {
-		super("Can't move from " + from + " to " + to);
+		super("Can't move from " + from.label() + " to " + to.label());
 	}
 
 }

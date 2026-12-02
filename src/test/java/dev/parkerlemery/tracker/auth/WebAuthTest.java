@@ -115,6 +115,16 @@ class WebAuthTest {
 	}
 
 	@Test
+	void appJsShowsAGenericErrorForFailedHtmxRequestsExceptUnauthorized() {
+		assertThat(mvc.get().uri("/js/app.js")).bodyText()
+			.contains("document.addEventListener(\"htmx:responseError\"")
+			.contains("Something went wrong. Reload the page and try again.")
+			.contains("xhr.status === 401")
+			.contains("app-flash-error")
+			.contains("role\", \"alert\"");
+	}
+
+	@Test
 	void formLoginSuccessRedirectsToDashboard() {
 		TestUsers.TestUser user = testUsers.create();
 		assertThat(formLogin(user.email(), user.password(), null)).hasStatus(HttpStatus.FOUND)

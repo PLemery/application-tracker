@@ -81,7 +81,7 @@ class StatusApiTest {
 				{"status":"OFFER"}
 				""");
 		assertThat(result).hasStatus(HttpStatus.CONFLICT).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
-		assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo("Can't move from SAVED to OFFER");
+		assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo("Can't move from Saved to Offer");
 	}
 
 	@Test

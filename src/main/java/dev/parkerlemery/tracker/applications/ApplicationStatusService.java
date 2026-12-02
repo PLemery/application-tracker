@@ -59,7 +59,7 @@ public class ApplicationStatusService {
 			ApplicationStatus expectedCurrent) {
 		JobApplication app = applications.requireOwned(userId, appId);
 		if (expectedCurrent != null && expectedCurrent != app.getStatus()) {
-			throw new ConflictException("This application is now " + app.getStatus() + ". Reload and try again.");
+			throw new ConflictException("This application is now " + app.getStatus().label() + ". Reload and try again.");
 		}
 		requireAllowed(app.getStatus(), to);
 		append(userId, app, to, occurredAt, ChangedBy.MANUAL, false, null);

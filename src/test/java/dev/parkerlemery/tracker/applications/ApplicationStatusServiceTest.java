@@ -3,6 +3,7 @@ package dev.parkerlemery.tracker.applications;
 import static dev.parkerlemery.tracker.applications.ApplicationStatus.APPLIED;
 import static dev.parkerlemery.tracker.applications.ApplicationStatus.INTERVIEW;
 import static dev.parkerlemery.tracker.applications.ApplicationStatus.OA;
+import static dev.parkerlemery.tracker.applications.ApplicationStatus.OFFER;
 import static dev.parkerlemery.tracker.applications.ApplicationStatus.REJECTED;
 import static dev.parkerlemery.tracker.applications.ApplicationStatus.SAVED;
 import static dev.parkerlemery.tracker.applications.ChangedBy.EMAIL;
@@ -108,7 +109,7 @@ class ApplicationStatusServiceTest {
 		assertThatThrownBy(() -> status.changeStatus(u.id(), app, OA, null, SAVED))
 			.isInstanceOf(InvalidTransitionException.class)
 			.isInstanceOf(ConflictException.class)
-			.hasMessage("Can't move from SAVED to OA");
+			.hasMessage("Can't move from Saved to OA");
 
 		assertThat(historyCount(app)).isEqualTo(1);
 		assertThat(applications.get(u.id(), app)).isEqualTo(before);
@@ -125,6 +126,11 @@ class ApplicationStatusServiceTest {
 			.isInstanceOf(ConflictException.class)
 			.hasMessage("This application is now OA. Reload and try again.");
 		assertThat(status.history(u.id(), app)).hasSize(3); // creation, APPLIED, OA
+		// The message uses the status label, not the enum name.
+		status.changeStatus(u.id(), app, INTERVIEW, null, OA);
+		assertThatThrownBy(() -> status.changeStatus(u.id(), app, OFFER, null, OA))
+			.isInstanceOf(ConflictException.class)
+			.hasMessage("This application is now Interview. Reload and try again.");
 	}
 
 	@Test

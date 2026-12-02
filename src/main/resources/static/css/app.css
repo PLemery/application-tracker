@@ -499,6 +499,11 @@ button.app-small {
   gap: 0.25rem 1rem;
 }
 
+.app-facts-group {
+  /* Groups a dt/dd pair (an out-of-band swap target) without breaking the two-column grid. */
+  display: contents;
+}
+
 .app-facts dt {
   color: var(--pico-muted-color);
 }

@@ -7,7 +7,9 @@ import java.io.UnsupportedEncodingException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -177,6 +179,23 @@ class ApplicationDetailPageTest {
 	}
 
 	@Test
+	void htmxMoveToAppliedUpdatesTheAppliedDateOutOfBand() {
+		TestUser u = testUsers.create("America/New_York");
+		long id = create(u, ApplicationStatus.SAVED);
+		assertThat(get(u, "/applications/" + id)).bodyText()
+			.containsPattern("<div id=\"applied-fact\" class=\"app-facts-group\">\\s*</div>");
+
+		MvcTestResult result = htmxPost(u, "/applications/" + id + "/status",
+				Map.of("status", "APPLIED", "expectedStatus", "SAVED", "statusDate", ""));
+
+		String today = LocalDate.now(NEW_YORK).format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US));
+		assertThat(result).hasStatusOk();
+		assertThat(result).bodyText()
+			.containsPattern("<div id=\"applied-fact\"[^>]*hx-swap-oob=\"true\"[^>]*>\\s*<dt>Applied</dt>\\s*"
+					+ "<dd>" + today + "</dd>\\s*</div>");
+	}
+
+	@Test
 	void plainStatusChangeRedirectsWithFlash() {
 		TestUser u = testUsers.create();
 		long id = create(u, ApplicationStatus.APPLIED);
@@ -202,7 +221,7 @@ class ApplicationDetailPageTest {
 		assertThat(result).hasStatus(HttpStatus.CONFLICT);
 		assertThat(result).bodyText()
 			.contains("id=\"status-panel\"")
-			.containsPattern("role=\"alert\"[^>]*>This application is now APPLIED. Reload and try again.<")
+			.containsPattern("role=\"alert\"[^>]*>This application is now Applied. Reload and try again.<")
 			.doesNotContain("<html")
 			// The panel shows the true current state, so the next click works.
 			.containsPattern("<input[^>]*name=\"expectedStatus\"[^>]*value=\"APPLIED\"");
@@ -215,7 +234,7 @@ class ApplicationDetailPageTest {
 				Map.of("status", "OA", "expectedStatus", "SAVED"), false, session);
 		assertThat(plain).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications/" + id);
 		assertThat(mvc.get().uri("/applications/" + id).with(PageAuth.as(u)).session(session).exchange()).bodyText()
-			.contains("This application is now APPLIED. Reload and try again.");
+			.contains("This application is now Applied. Reload and try again.");
 	}
 
 	/**
@@ -279,7 +298,7 @@ class ApplicationDetailPageTest {
 		MvcTestResult disallowed = htmxPost(u, "/applications/" + id + "/status",
 				Map.of("status", "SAVED", "expectedStatus", "APPLIED"));
 		assertThat(disallowed).hasStatus(HttpStatus.CONFLICT);
-		assertThat(disallowed).bodyText().contains("Can&#39;t move from APPLIED to SAVED");
+		assertThat(disallowed).bodyText().contains("Can&#39;t move from Applied to Saved");
 
 		MvcTestResult unknown = htmxPost(u, "/applications/" + id + "/status",
 				Map.of("status", "HIRED", "expectedStatus", "APPLIED"));

@@ -5,7 +5,7 @@
   User text is shown only through th:text / th:value / th:field (escaped); multi-line text keeps its
   line breaks with the app-pre-wrap class. No inline scripts or styles (CSP).
   htmx status actions swap the `status-panel` fragment (outerHTML); the controller then also sets
-  `oobBadge`, so the header badge is updated out of band.
+  `oobBadge`, so the header badge and the Details column's Applied date are updated out of band.
 */-->
 <head th:replace="~{layout :: head(${job.companyName()} + ' · ' + ${job.title()})}"></head>
 <body>
@@ -40,7 +40,7 @@
     <div>
       <section id="status-panel" th:fragment="status-panel" class="app-status-panel"
                aria-labelledby="status-heading">
-        <th:block th:if="${oobBadge}"><th:block th:replace="~{:: status-badge}"></th:block></th:block>
+        <th:block th:if="${oobBadge}"><th:block th:replace="~{:: status-badge}"></th:block><th:block th:replace="~{:: applied-fact}"></th:block></th:block>
         <h2 id="status-heading">Status</h2>
         <p class="app-flash-error" role="alert" th:if="${panelError}" th:text="${panelError}">This application is now OA.</p>
         <!--/* After a move or correction, Undo sits beside the confirmation. It reverts the same row as the
@@ -148,10 +148,15 @@
             <dt>Resume</dt>
             <dd th:text="${job.resumeLabel()}">Backend v2</dd>
           </th:block>
-          <th:block th:if="${job.appliedAt()}">
-            <dt>Applied</dt>
-            <dd th:text="${@dateFormats.date(job.appliedAt(), userZone)}">Dec 1, 2026</dd>
-          </th:block>
+          <!--/* Always rendered (empty without a date) so a status change can replace it out of band:
+                 moving to Applied sets the date and an undo can clear it. */-->
+          <div th:fragment="applied-fact" id="applied-fact" class="app-facts-group"
+               th:attr="hx-swap-oob=${oobBadge} ? 'true'">
+            <th:block th:if="${job.appliedAt()}">
+              <dt>Applied</dt>
+              <dd th:text="${@dateFormats.date(job.appliedAt(), userZone)}">Dec 1, 2026</dd>
+            </th:block>
+          </div>
         </dl>
         <th:block th:if="${job.notes()}">
           <h3>Notes</h3>
