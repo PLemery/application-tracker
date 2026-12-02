@@ -1,5 +1,6 @@
 package dev.parkerlemery.tracker.auth;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 
@@ -11,6 +12,7 @@ import org.springframework.security.config.annotation.authentication.configurati
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.web.authentication.WebAuthenticationDetails;
 import org.springframework.web.ErrorResponseException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -57,11 +59,14 @@ class AuthApiController {
 	}
 
 	@PostMapping("/login")
-	TokenResponse login(@Valid @RequestBody LoginRequest request) throws Exception {
+	TokenResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) throws Exception {
 		// The shared manager publishes authentication events (used by the lockout in Task 5).
 		AuthenticationManager manager = authenticationConfiguration.getAuthenticationManager();
-		Authentication auth = manager
-			.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(request.email(), request.password()));
+		UsernamePasswordAuthenticationToken token = UsernamePasswordAuthenticationToken
+			.unauthenticated(request.email(), request.password());
+		// The client IP for the lockout, as form login records it.
+		token.setDetails(new WebAuthenticationDetails(httpRequest));
+		Authentication auth = manager.authenticate(token);
 		AppUserPrincipal principal = (AppUserPrincipal) auth.getPrincipal();
 		return new TokenResponse(jwtService.issue(principal), "Bearer", jwtService.ttl().toSeconds());
 	}

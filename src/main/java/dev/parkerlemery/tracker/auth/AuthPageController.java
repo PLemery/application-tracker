@@ -15,6 +15,7 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextHolderStrategy;
 import org.springframework.security.web.WebAttributes;
+import org.springframework.security.web.authentication.WebAuthenticationDetails;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.stereotype.Controller;
@@ -113,8 +114,10 @@ class AuthPageController {
 	 */
 	private void signIn(String email, String password, HttpServletRequest request, HttpServletResponse response)
 			throws Exception {
-		Authentication auth = authenticationConfiguration.getAuthenticationManager()
-			.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(email.trim(), password));
+		UsernamePasswordAuthenticationToken token = UsernamePasswordAuthenticationToken.unauthenticated(email.trim(),
+				password);
+		token.setDetails(new WebAuthenticationDetails(request));
+		Authentication auth = authenticationConfiguration.getAuthenticationManager().authenticate(token);
 		SecurityContext context = contextHolder.createEmptyContext();
 		context.setAuthentication(auth);
 		contextHolder.setContext(context);

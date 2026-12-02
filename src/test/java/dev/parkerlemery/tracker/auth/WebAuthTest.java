@@ -16,6 +16,7 @@ import org.springframework.security.web.context.HttpSessionSecurityContextReposi
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import dev.parkerlemery.tracker.IntegrationTest;
 import dev.parkerlemery.tracker.support.TestUsers;
@@ -43,8 +44,30 @@ class WebAuthTest {
 	}
 
 	private MvcTestResult apiLogin(String email, String password) {
-		return mvc.post().uri("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+		return apiLogin(email, password, "127.0.0.1");
+	}
+
+	private MvcTestResult apiLogin(String email, String password, String ip) {
+		return mvc.post().uri("/api/v1/auth/login").with(fromIp(ip)).contentType(MediaType.APPLICATION_JSON)
 			.content("{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}").exchange();
+	}
+
+	private MvcTestResult formLoginFrom(String ip, String email, String password) {
+		return mvc.post().uri("/login").with(fromIp(ip)).param("email", email).param("password", password)
+			.with(csrf())
+			.exchange();
+	}
+
+	/** The client address as the app sees it ({@code getRemoteAddr()}, proxy headers already applied in prod). */
+	private static RequestPostProcessor fromIp(String ip) {
+		return request -> {
+			request.setRemoteAddr(ip);
+			return request;
+		};
+	}
+
+	private MvcTestResult loginErrorPage(MvcTestResult failedLogin) {
+		return mvc.get().uri("/login?error").session(sessionOf(failedLogin)).exchange();
 	}
 
 	private static MockHttpSession sessionOf(MvcTestResult result) {
@@ -217,6 +240,58 @@ class WebAuthTest {
 		assertThat(locked).hasStatus(HttpStatus.TOO_MANY_REQUESTS)
 			.hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
 		assertThat(locked).bodyJson().extractingPath("$.detail").isEqualTo(LOCKED_MESSAGE);
+	}
+
+	@Test
+	void lockFromOneIpDoesNotLockTheOwnerOnAnotherIp() {
+		TestUsers.TestUser user = testUsers.create();
+		for (int i = 0; i < 5; i++) {
+			assertThat(formLoginFrom("203.0.113.7", user.email(), "wrong-password")).hasRedirectedUrl("/login?error");
+		}
+		MvcTestResult locked = formLoginFrom("203.0.113.7", user.email(), user.password());
+		assertThat(loginErrorPage(locked)).bodyText().contains(LOCKED_MESSAGE);
+		assertThat(apiLogin(user.email(), user.password(), "203.0.113.7")).hasStatus(HttpStatus.TOO_MANY_REQUESTS);
+
+		assertThat(formLoginFrom("198.51.100.8", user.email(), user.password())).hasStatus(HttpStatus.FOUND)
+			.hasRedirectedUrl("/dashboard");
+		assertThat(apiLogin(user.email(), user.password(), "198.51.100.8")).hasStatusOk();
+	}
+
+	@Test
+	void emailWideBackstopLocksAfterFiftyFailuresFromManyIps() {
+		TestUsers.TestUser user = testUsers.create();
+		for (int i = 0; i < 50; i++) {
+			// Two per address, well under the per-IP limit.
+			assertThat(apiLogin(user.email(), "wrong-password", "10.1.0." + (i / 2)))
+				.hasStatus(HttpStatus.UNAUTHORIZED);
+		}
+		MvcTestResult locked = apiLogin(user.email(), user.password(), "192.0.2.99");
+		assertThat(locked).hasStatus(HttpStatus.TOO_MANY_REQUESTS);
+		assertThat(locked).bodyJson().extractingPath("$.detail").isEqualTo(LOCKED_MESSAGE);
+	}
+
+	@Test
+	void unknownEmailOverTheLimitLooksExactlyLikeAnExistingOne() throws Exception {
+		TestUsers.TestUser user = testUsers.create();
+		String unknown = "nobody-" + UUID.randomUUID() + "@test.local";
+		for (int i = 0; i < 5; i++) {
+			assertThat(formLogin(user.email(), "wrong-password", null)).hasRedirectedUrl("/login?error");
+			assertThat(formLogin(unknown, "wrong-password", null)).hasRedirectedUrl("/login?error");
+		}
+
+		MvcTestResult knownForm = formLogin(user.email(), "wrong-password", null);
+		MvcTestResult unknownForm = formLogin(unknown, "wrong-password", null);
+		assertThat(unknownForm).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/login?error");
+		assertThat(knownForm).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/login?error");
+		assertThat(loginErrorPage(unknownForm)).bodyText().contains(LOCKED_MESSAGE);
+		assertThat(loginErrorPage(knownForm)).bodyText().contains(LOCKED_MESSAGE);
+
+		MvcTestResult knownApi = apiLogin(user.email(), "wrong-password");
+		MvcTestResult unknownApi = apiLogin(unknown, "wrong-password");
+		assertThat(unknownApi).hasStatus(HttpStatus.TOO_MANY_REQUESTS).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+		assertThat(unknownApi.getResponse().getContentAsString())
+			.isEqualTo(knownApi.getResponse().getContentAsString())
+			.contains(LOCKED_MESSAGE);
 	}
 
 	@Test
