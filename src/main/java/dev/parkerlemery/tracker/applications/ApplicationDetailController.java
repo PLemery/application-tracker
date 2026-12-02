@@ -55,6 +55,9 @@ class ApplicationDetailController {
 
 	static final String UNDONE = "Change undone";
 
+	static final String CORRECTION_UNCHANGED = "That's already the status. To fix only the date, pick the status it "
+			+ "really was.";
+
 	static final String INTERVIEW_ADDED = "Interview added";
 
 	static final String INTERVIEW_DELETED = "Interview deleted";
@@ -133,6 +136,10 @@ class ApplicationDetailController {
 		return statusAction(userId, id, request, response, model, redirect, true, () -> {
 			ApplicationStatus to = parseStatus(status);
 			Instant at = StatusDates.toInstant(statusDate, users.timezoneOf(userId), clock);
+			// The select defaults to the current status; submitting it untouched is not a move.
+			if (applications.get(userId, id).status() == to) {
+				throw new BadRequestException(CORRECTION_UNCHANGED);
+			}
 			statuses.correctStatus(userId, id, to, at);
 			return "Status corrected to " + to.label();
 		});

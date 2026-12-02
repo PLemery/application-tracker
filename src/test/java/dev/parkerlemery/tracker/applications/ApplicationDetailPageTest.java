@@ -334,11 +334,32 @@ class ApplicationDetailPageTest {
 			.containsPattern("<button[^>]*name=\"status\"[^>]*class=\"secondary outline\"[^>]*value=\"GHOSTED\"")
 			.containsPattern("<button[^>]*name=\"status\"[^>]*class=\"secondary outline\"[^>]*value=\"WITHDRAWN\"")
 			.containsPattern("<button[^>]*value=\"OA\"[^>]*title=\"Online assessment\"")
-			.containsPattern("<option value=\"APPLIED\"\\s+selected=\"selected\">Applied</option>")
+			.containsPattern("<option value=\"APPLIED\"\\s+selected=\"selected\">Applied \\(current\\)</option>")
 			.containsPattern("<option value=\"SAVED\">Saved</option>")
 			.containsPattern("<button[^>]*class=\"secondary outline app-auto\"[^>]*>Save correction</button>")
 			// No panel Undo until a change is made from the panel.
 			.doesNotContain("app-panel-message-row");
+	}
+
+	@Test
+	void unchangedCorrectionShowsAFriendlyMessageAndRecordsNothing() {
+		TestUser u = testUsers.create();
+		long id = create(u, ApplicationStatus.APPLIED);
+		long before = historyCount(id);
+
+		MvcTestResult result = htmxPost(u, "/applications/" + id + "/status/correct",
+				Map.of("status", "APPLIED", "statusDate", ""));
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(body(result)).contains("That&#39;s already the status. To fix only the date, pick the status it "
+				+ "really was.")
+			.doesNotContain("Can&#39;t move from")
+			.doesNotContain("app-panel-message-row");
+		assertThat(historyCount(id)).isEqualTo(before);
+		assertThat(applications.get(u.id(), id).status()).isEqualTo(ApplicationStatus.APPLIED);
+
+		MvcTestResult plain = post(u, "/applications/" + id + "/status/correct", Map.of("status", "APPLIED"));
+		assertThat(plain).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/applications/" + id);
+		assertThat(historyCount(id)).isEqualTo(before);
 	}
 
 	@Test
@@ -354,6 +375,7 @@ class ApplicationDetailPageTest {
 			.contains("action=\"/applications/" + id + "/status/undo\"")
 			.contains("hx-post=\"/applications/" + id + "/status/undo\"")
 			.contains("hx-target=\"#status-panel\"")
+			.contains("class=\"secondary outline app-panel-undo\"")
 			.contains(">Undo</button>");
 		// It reverts the same row the timeline offers (one undoable row, two forms).
 		long oaRow = statuses.history(u.id(), id).get(1).id();

@@ -432,6 +432,14 @@ button.app-filter-submit {
   color: var(--pico-ins-color);
 }
 
+/* The panel's Undo is the main recovery after a mis-tap: a full tap target, like the status buttons. */
+.app-panel-message-row button.app-panel-undo {
+  width: auto;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0.5rem 1rem;
+}
+
 .app-fix-status {
   margin-bottom: 1rem;
 }

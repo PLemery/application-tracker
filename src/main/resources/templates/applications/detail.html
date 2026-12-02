@@ -51,7 +51,7 @@
                 th:action="@{/applications/{id}/status/undo(id=${job.id()})}" method="post"
                 th:attr="hx-post=@{/applications/{id}/status/undo(id=${job.id()})}"
                 hx-target="#status-panel" hx-swap="outerHTML">
-            <button type="submit" class="secondary outline app-small">Undo</button>
+            <button type="submit" class="secondary outline app-panel-undo">Undo</button>
           </form>
         </div>
 
@@ -90,7 +90,7 @@
                 <select name="status">
                   <option th:each="s : ${corrections}" th:value="${s.name()}"
                           th:selected="${s == job.status()}"
-                          th:text="${s.description()}">Interview</option>
+                          th:text="${s == job.status()} ? ${s.description() + ' (current)'} : ${s.description()}">Interview</option>
                 </select>
               </label>
               <label>
