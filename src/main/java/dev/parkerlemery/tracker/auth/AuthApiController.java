@@ -21,6 +21,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+
 import dev.parkerlemery.tracker.common.AppProperties;
 import dev.parkerlemery.tracker.common.CurrentUserId;
 
@@ -44,7 +46,9 @@ class AuthApiController {
 		this.properties = properties;
 	}
 
+	/** Public, so the docs show no security requirement (the global one is bearer auth). */
 	@PostMapping("/register")
+	@SecurityRequirements
 	@ResponseStatus(HttpStatus.CREATED)
 	UserResponse register(@RequestBody RegisterRequest request) {
 		if (!properties.registration().enabled()) {
@@ -59,6 +63,7 @@ class AuthApiController {
 	}
 
 	@PostMapping("/login")
+	@SecurityRequirements
 	TokenResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) throws Exception {
 		// The shared manager publishes authentication events (used by the lockout in Task 5).
 		AuthenticationManager manager = authenticationConfiguration.getAuthenticationManager();

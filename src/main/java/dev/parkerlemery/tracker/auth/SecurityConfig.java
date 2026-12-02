@@ -1,6 +1,8 @@
 package dev.parkerlemery.tracker.auth;
 
 import java.time.Clock;
+import java.time.Instant;
+import java.util.Objects;
 
 import javax.crypto.SecretKey;
 
@@ -11,6 +13,9 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.jwt.JwtClaimNames;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
@@ -18,6 +23,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
+import org.springframework.security.web.session.DisableEncodeUrlFilter;
 import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 import org.springframework.security.web.header.writers.StaticHeadersWriter;
@@ -27,6 +33,7 @@ import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
+import dev.parkerlemery.tracker.common.ApiRequestSizeFilter;
 import dev.parkerlemery.tracker.common.AppProperties;
 import dev.parkerlemery.tracker.jobs.JobTokenFilter;
 
@@ -68,7 +75,9 @@ class SecurityConfig {
 				.anyRequest().authenticated())
 			.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 			.csrf(csrf -> csrf.disable())
-			.oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()));
+			.oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))
+			// First in the chain: an oversized body is refused before anything else runs.
+			.addFilterBefore(new ApiRequestSizeFilter(), DisableEncodeUrlFilter.class);
 		return http.build();
 	}
 
@@ -137,10 +146,12 @@ class SecurityConfig {
 	JwtDecoder jwtDecoder(AppProperties properties, Clock clock) {
 		SecretKey key = JwtService.signingKey(properties.jwt().secret());
 		NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
-		// Expiry is checked against the injected Clock, not the system clock.
+		// Expiry is checked against the injected Clock, not the system clock. The timestamp
+		// validator skips a missing exp, so a token without one is rejected separately.
 		JwtTimestampValidator timestamps = new JwtTimestampValidator();
 		timestamps.setClock(clock);
-		decoder.setJwtValidator(timestamps);
+		JwtClaimValidator<Instant> expRequired = new JwtClaimValidator<>(JwtClaimNames.EXP, Objects::nonNull);
+		decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(timestamps, expRequired));
 		return decoder;
 	}
 

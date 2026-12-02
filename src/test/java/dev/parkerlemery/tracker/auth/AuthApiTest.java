@@ -2,6 +2,9 @@ package dev.parkerlemery.tracker.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -13,6 +16,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.event.AuthenticationFailureBadCredentialsEvent;
 import org.springframework.security.authentication.event.AuthenticationSuccessEvent;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
@@ -37,6 +45,12 @@ class AuthApiTest {
 
 	@Autowired
 	ApiAuth apiAuth;
+
+	@Autowired
+	JwtEncoder jwtEncoder;
+
+	@Autowired
+	Clock clock;
 
 	private MvcTestResult postJson(String uri, String json) {
 		return mvc.post().uri(uri).contentType(MediaType.APPLICATION_JSON).content(json).exchange();
@@ -164,6 +178,46 @@ class AuthApiTest {
 		assertThat(schemes).containsEntry("type", "http").containsEntry("scheme", "bearer");
 
 		assertThat(mvc.get().uri("/swagger-ui/index.html")).hasStatusOk();
+	}
+
+	@Test
+	void apiDocsHideInternalJobsAndShowRegisterAndLoginAsPublic() throws Exception {
+		String docs = mvc.get().uri("/v3/api-docs").exchange().getResponse().getContentAsString();
+
+		Map<String, Object> paths = JsonPath.read(docs, "$.paths");
+		assertThat(paths).isNotEmpty().doesNotContainKey("/internal/jobs/{name}");
+		assertThat(paths.keySet()).noneMatch(path -> path.startsWith("/internal"));
+		List<Object> registerSecurity = JsonPath.read(docs, "$.paths['/api/v1/auth/register'].post.security");
+		List<Object> loginSecurity = JsonPath.read(docs, "$.paths['/api/v1/auth/login'].post.security");
+		assertThat(registerSecurity).isEmpty();
+		assertThat(loginSecurity).isEmpty();
+		// Everything else keeps the global bearer requirement.
+		List<Object> global = JsonPath.read(docs, "$.security");
+		assertThat(global).hasSize(1);
+		assertThat(JsonPath.<Map<String, Object>>read(docs, "$.paths['/api/v1/auth/me'].get"))
+			.doesNotContainKey("security");
+	}
+
+	@Test
+	void correctlySignedTokenWithoutExpiryIs401() {
+		TestUsers.TestUser u = testUsers.create();
+		Instant now = clock.instant();
+		JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
+		JwtClaimsSet.Builder claims = JwtClaimsSet.builder().subject(Long.toString(u.id())).claim("email", u.email())
+			.issuedAt(now);
+		String withExpiry = jwtEncoder
+			.encode(JwtEncoderParameters.from(header, claims.expiresAt(now.plusSeconds(600)).build()))
+			.getTokenValue();
+		String noExpiry = jwtEncoder
+			.encode(JwtEncoderParameters.from(header, JwtClaimsSet.builder().subject(Long.toString(u.id()))
+				.claim("email", u.email()).issuedAt(now).build()))
+			.getTokenValue();
+
+		// Same key and claims plus exp: accepted, so the 401 below is about the missing exp only.
+		assertThat(mvc.get().uri("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + withExpiry))
+			.hasStatusOk();
+		assertThat(mvc.get().uri("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + noExpiry))
+			.hasStatus(HttpStatus.UNAUTHORIZED);
 	}
 
 	@Nested

@@ -10,6 +10,12 @@ spring:
 
 server:
   port: ${PORT:8080}
+  servlet:
+    session:
+      cookie:
+        # Lax (also the browsers' default) states it explicitly: the session cookie isn't sent on
+        # cross-site POSTs, a second layer under CSRF tokens. Prod inherits it.
+        same-site: lax
 
 management:
   endpoints:

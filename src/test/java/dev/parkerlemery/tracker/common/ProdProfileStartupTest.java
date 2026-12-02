@@ -49,6 +49,7 @@ class ProdProfileStartupTest {
 			assertThat(p.demo().password()).isEqualTo("demo-tracker-2026");
 			assertThat(ctx.getEnvironment().getProperty("spring.datasource.hikari.maximum-pool-size")).isEqualTo("4");
 			assertThat(ctx.getEnvironment().getProperty("server.servlet.session.cookie.secure")).isEqualTo("true");
+			assertThat(ctx.getEnvironment().getProperty("server.servlet.session.cookie.same-site")).isEqualTo("lax");
 			assertThat(ctx.getEnvironment().getProperty("spring.docker.compose.enabled")).isEqualTo("false");
 		}
 	}
