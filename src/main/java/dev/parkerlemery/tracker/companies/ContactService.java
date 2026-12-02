@@ -8,6 +8,7 @@ import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import dev.parkerlemery.tracker.common.DemoLimits;
 import dev.parkerlemery.tracker.common.NotFoundException;
 
 @Service
@@ -17,11 +18,14 @@ public class ContactService {
 
 	private final CompanyService companies;
 
+	private final DemoLimits demoLimits;
+
 	private final Clock clock;
 
-	ContactService(ContactRepository contacts, CompanyService companies, Clock clock) {
+	ContactService(ContactRepository contacts, CompanyService companies, DemoLimits demoLimits, Clock clock) {
 		this.contacts = contacts;
 		this.companies = companies;
+		this.demoLimits = demoLimits;
 		this.clock = clock;
 	}
 
@@ -34,6 +38,7 @@ public class ContactService {
 	@Transactional
 	public ContactView create(long userId, long companyId, ContactRequest req) {
 		Company company = companies.requireOwned(userId, companyId);
+		demoLimits.requireRoomFor(userId, DemoLimits.Kind.CONTACTS);
 		Contact contact = new Contact(company.getId(), clock.instant());
 		apply(contact, req);
 		return ContactView.of(contacts.saveAndFlush(contact));

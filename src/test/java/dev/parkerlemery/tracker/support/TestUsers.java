@@ -29,6 +29,12 @@ public class TestUsers {
 		return new TestUser(user.getId(), user.getEmail(), PASSWORD);
 	}
 
+	/** A demo account ({@code users.is_demo}) with a unique email; the demo setting can stay off. */
+	public TestUser createDemo() {
+		User user = users.createDemoUser("demo-" + UUID.randomUUID() + "@test.local", PASSWORD);
+		return new TestUser(user.getId(), user.getEmail(), PASSWORD);
+	}
+
 	public record TestUser(long id, String email, String password) {
 	}
 

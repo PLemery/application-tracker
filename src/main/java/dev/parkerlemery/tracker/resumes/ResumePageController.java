@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import dev.parkerlemery.tracker.common.ConflictException;
+import dev.parkerlemery.tracker.common.DemoLimits;
 import dev.parkerlemery.tracker.common.CurrentUserId;
 import dev.parkerlemery.tracker.common.FormErrors;
 import dev.parkerlemery.tracker.common.HtmxRedirects;
@@ -61,7 +62,11 @@ class ResumePageController {
 				return "redirect:/resumes";
 			}
 			catch (ConflictException ex) {
-				// The only conflict on create is a duplicate label.
+				if (DemoLimits.LIMIT_REACHED.equals(ex.getMessage())) {
+					redirect.addFlashAttribute("error", ex.getMessage());
+					return "redirect:/resumes";
+				}
+				// Otherwise it's a duplicate label.
 				binding.rejectValue("label", "label.duplicate", ex.getMessage());
 			}
 		}

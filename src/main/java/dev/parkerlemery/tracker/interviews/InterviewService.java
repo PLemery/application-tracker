@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import dev.parkerlemery.tracker.applications.JobApplication;
 import dev.parkerlemery.tracker.applications.JobApplicationService;
+import dev.parkerlemery.tracker.common.DemoLimits;
 import dev.parkerlemery.tracker.common.NotFoundException;
 
 /** Interviews never change an application's status; that stays explicit via the status service. */
@@ -20,11 +21,15 @@ public class InterviewService {
 
 	private final JobApplicationService applications;
 
+	private final DemoLimits demoLimits;
+
 	private final Clock clock;
 
-	InterviewService(InterviewRepository interviews, JobApplicationService applications, Clock clock) {
+	InterviewService(InterviewRepository interviews, JobApplicationService applications, DemoLimits demoLimits,
+			Clock clock) {
 		this.interviews = interviews;
 		this.applications = applications;
+		this.demoLimits = demoLimits;
 		this.clock = clock;
 	}
 
@@ -37,6 +42,8 @@ public class InterviewService {
 	@Transactional
 	public InterviewView create(long userId, long appId, InterviewRequest req) {
 		JobApplication application = applications.requireOwned(userId, appId);
+		demoLimits.checkText(userId, req.notes(), null);
+		demoLimits.requireRoomFor(userId, DemoLimits.Kind.INTERVIEWS);
 		Interview interview = new Interview(application.getId(), clock.instant());
 		apply(interview, req);
 		return InterviewView.of(interviews.saveAndFlush(interview));
@@ -45,6 +52,7 @@ public class InterviewService {
 	@Transactional
 	public InterviewView update(long userId, long interviewId, InterviewRequest req) {
 		Interview interview = requireOwned(userId, interviewId);
+		demoLimits.checkText(userId, req.notes(), null);
 		apply(interview, req);
 		interviews.flush();
 		return InterviewView.of(interview);

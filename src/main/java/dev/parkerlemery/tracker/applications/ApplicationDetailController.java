@@ -160,7 +160,19 @@ class ApplicationDetailController {
 		if (binding.hasErrors()) {
 			return showDetail(userId, id, form, new ContactForm(), model);
 		}
-		interviews.create(userId, id, interview);
+		try {
+			interviews.create(userId, id, interview);
+		}
+		catch (BadRequestException ex) {
+			// The demo's notes cap: keep what was typed and show it on the field.
+			binding.rejectValue("notes", "notes.tooLong", ex.getMessage());
+			return showDetail(userId, id, form, new ContactForm(), model);
+		}
+		catch (ConflictException ex) {
+			// The demo's interview cap.
+			redirect.addFlashAttribute("error", ex.getMessage());
+			return "redirect:/applications/" + id;
+		}
 		redirect.addFlashAttribute("message", INTERVIEW_ADDED);
 		return "redirect:/applications/" + id;
 	}
@@ -183,7 +195,14 @@ class ApplicationDetailController {
 		if (binding.hasErrors()) {
 			return showDetail(userId, applicationId, new InterviewForm(), form, model);
 		}
-		contacts.create(userId, companyId, contact);
+		try {
+			contacts.create(userId, companyId, contact);
+		}
+		catch (ConflictException ex) {
+			// The demo's contact cap.
+			redirect.addFlashAttribute("error", ex.getMessage());
+			return "redirect:/applications/" + applicationId;
+		}
 		redirect.addFlashAttribute("message", CONTACT_ADDED);
 		return "redirect:/applications/" + applicationId;
 	}

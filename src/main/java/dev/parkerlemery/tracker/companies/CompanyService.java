@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import dev.parkerlemery.tracker.common.BadRequestException;
 import dev.parkerlemery.tracker.common.ConflictException;
+import dev.parkerlemery.tracker.common.DemoLimits;
 import dev.parkerlemery.tracker.common.NotFoundException;
 
 @Service
@@ -31,11 +32,14 @@ public class CompanyService {
 
 	private final JdbcClient jdbc;
 
+	private final DemoLimits demoLimits;
+
 	private final Clock clock;
 
-	CompanyService(CompanyRepository companies, JdbcClient jdbc, Clock clock) {
+	CompanyService(CompanyRepository companies, JdbcClient jdbc, DemoLimits demoLimits, Clock clock) {
 		this.companies = companies;
 		this.jdbc = jdbc;
+		this.demoLimits = demoLimits;
 		this.clock = clock;
 	}
 
@@ -47,6 +51,11 @@ public class CompanyService {
 	@Transactional
 	public Company findOrCreate(long userId, String name) {
 		String normalized = normalizeName(name);
+		Optional<Company> existing = companies.findByUserIdAndLowerName(userId, normalized);
+		if (existing.isPresent()) {
+			return existing.get();
+		}
+		demoLimits.requireRoomFor(userId, DemoLimits.Kind.COMPANIES);
 		jdbc.sql("""
 				INSERT INTO companies (user_id, name, created_at) VALUES (:userId, :name, :createdAt)
 				ON CONFLICT (user_id, lower(name)) DO NOTHING

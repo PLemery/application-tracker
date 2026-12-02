@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import dev.parkerlemery.tracker.common.BadRequestException;
 import dev.parkerlemery.tracker.common.ConflictException;
+import dev.parkerlemery.tracker.common.DemoLimits;
 import dev.parkerlemery.tracker.common.NotFoundException;
 import dev.parkerlemery.tracker.companies.Company;
 import dev.parkerlemery.tracker.companies.CompanyService;
@@ -35,14 +36,17 @@ public class JobApplicationService {
 
 	private final ResumeService resumes;
 
+	private final DemoLimits demoLimits;
+
 	private final Clock clock;
 
 	JobApplicationService(JobApplicationRepository applications, StatusHistoryRepository history,
-			CompanyService companies, ResumeService resumes, Clock clock) {
+			CompanyService companies, ResumeService resumes, DemoLimits demoLimits, Clock clock) {
 		this.applications = applications;
 		this.history = history;
 		this.companies = companies;
 		this.resumes = resumes;
+		this.demoLimits = demoLimits;
 		this.clock = clock;
 	}
 
@@ -56,8 +60,10 @@ public class JobApplicationService {
 		if (initialStatusAt.isAfter(now.plus(FUTURE_TOLERANCE))) {
 			throw new BadRequestException("The status date cannot be in the future");
 		}
+		demoLimits.checkText(userId, fields.notes(), fields.descriptionSnapshot());
 		String resumeLabel = resumeLabel(userId, fields.resumeId());
 		rejectDuplicateJobUrl(userId, fields.jobUrl(), null);
+		demoLimits.requireRoomFor(userId, DemoLimits.Kind.APPLICATIONS);
 		Company company = companies.findOrCreate(userId, fields.companyName());
 
 		JobApplication application = new JobApplication(userId, now);
@@ -80,6 +86,7 @@ public class JobApplicationService {
 	public ApplicationDetails update(long userId, long id, UpdateApplicationCommand cmd) {
 		JobApplication application = requireOwned(userId, id);
 		ApplicationFields fields = cmd.fields();
+		demoLimits.checkText(userId, fields.notes(), fields.descriptionSnapshot());
 		String resumeLabel = resumeLabel(userId, fields.resumeId());
 		rejectDuplicateJobUrl(userId, fields.jobUrl(), application.getId());
 		// Idempotent: an unchanged name (in any case/spacing) resolves to the same company.

@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import dev.parkerlemery.tracker.common.ConflictException;
+import dev.parkerlemery.tracker.common.DemoLimits;
 import dev.parkerlemery.tracker.common.NotFoundException;
 
 @Service
@@ -27,11 +28,14 @@ public class ResumeService {
 
 	private final JdbcClient jdbc;
 
+	private final DemoLimits demoLimits;
+
 	private final Clock clock;
 
-	ResumeService(ResumeRepository resumes, JdbcClient jdbc, Clock clock) {
+	ResumeService(ResumeRepository resumes, JdbcClient jdbc, DemoLimits demoLimits, Clock clock) {
 		this.resumes = resumes;
 		this.jdbc = jdbc;
+		this.demoLimits = demoLimits;
 		this.clock = clock;
 	}
 
@@ -47,6 +51,7 @@ public class ResumeService {
 	public ResumeView create(long userId, ResumeRequest req) {
 		String label = req.label().strip();
 		rejectDuplicate(userId, label, null);
+		demoLimits.requireRoomFor(userId, DemoLimits.Kind.RESUMES);
 		Resume resume = new Resume(userId, clock.instant());
 		resume.update(label, blankToNull(req.fileUrl()));
 		saveOrConflict(resume, label);
