@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<!--/*
+  Resumes page: list with application counts, add form, confirm-guarded delete (htmx HX-Redirects;
+  without JS the form posts directly). Links were validated as http(s) on save. No inline scripts
+  or styles (CSP).
+*/-->
+<head th:replace="~{layout :: head('Resumes')}"></head>
+<body>
+<nav th:replace="~{layout :: nav}"></nav>
+<main class="container app-resumes">
+  <div th:replace="~{layout :: flash}"></div>
+
+  <header class="app-page-header">
+    <h1>Resumes</h1>
+  </header>
+
+  <p th:if="${resumes.isEmpty()}" class="app-muted">No resumes yet. Add one to track which version you sent.</p>
+  <div th:unless="${resumes.isEmpty()}" class="overflow-auto">
+    <table class="striped">
+      <thead>
+        <tr>
+          <th scope="col">Label</th>
+          <th scope="col">Link</th>
+          <th scope="col" class="app-num">Applications</th>
+          <th scope="col"><span class="visually-hidden">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr th:each="r : ${resumes}">
+          <td th:text="${r.label()}">Backend v2</td>
+          <td class="app-resume-link">
+            <a th:if="${r.fileUrl()}" th:href="${r.fileUrl()}" rel="noopener noreferrer" target="_blank">Open ↗</a>
+          </td>
+          <td class="app-num" th:text="${r.applicationCount()}">3</td>
+          <td>
+            <form class="app-inline-form" th:action="@{/resumes/{id}/delete(id=${r.id()})}" method="post">
+              <button type="submit" class="secondary outline app-small app-danger"
+                      th:attr="hx-post=@{/resumes/{id}/delete(id=${r.id()})}"
+                      hx-confirm="Delete this resume? Applications that used it keep their data but lose the resume link.">Delete</button>
+            </form>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <section aria-labelledby="add-resume-heading">
+    <h2 id="add-resume-heading">Add resume</h2>
+    <form th:action="@{/resumes}" method="post" th:object="${resumeForm}" class="app-form" novalidate>
+      <div class="grid">
+        <label>
+          Label
+          <input type="text" th:field="*{label}" required maxlength="100" placeholder="Backend v2"
+                 th:aria-invalid="${#fields.hasErrors('label')} ? 'true'">
+          <small class="app-field-error" th:if="${#fields.hasErrors('label')}" th:errors="*{label}">Required</small>
+        </label>
+        <label>
+          Link
+          <input type="url" th:field="*{fileUrl}" maxlength="2000" placeholder="https://"
+                 th:aria-invalid="${#fields.hasErrors('fileUrl')} ? 'true'">
+          <small class="app-field-error" th:if="${#fields.hasErrors('fileUrl')}" th:errors="*{fileUrl}">Invalid</small>
+        </label>
+      </div>
+      <button type="submit" class="app-auto">Add resume</button>
+    </form>
+  </section>
+</main>
+<footer th:replace="~{layout :: footer}"></footer>
+</body>
+</html>

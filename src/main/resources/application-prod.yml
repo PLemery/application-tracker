@@ -1,0 +1,36 @@
+# Production (Render + Neon). Activated by -Dspring.profiles.active=prod in the Dockerfile.
+# Secrets have no defaults: startup fails if APP_JWT_SECRET or APP_JOBS_TOKEN is missing.
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 4
+      connection-timeout: 20000
+  docker:
+    compose:
+      enabled: false
+
+server:
+  # Tomcat's RemoteIpValve handles X-Forwarded-* (Boot 4.2's name for the deprecated
+  # forward-headers-strategy: native). It trusts only the internal-proxy ranges (10/8, 172.16/12,
+  # 192.168/16, 100.64/10, 127/8, ...) and takes the right-most untrusted X-Forwarded-For hop as the
+  # client IP, so a client can't pick its own address by sending the header (the login lockout keys
+  # on it). Spring's "framework" filter would trust the left-most, client-supplied value.
+  request:
+    header:
+      forwarded:
+        strategy: web-server
+  servlet:
+    session:
+      cookie:
+        secure: true
+
+app:
+  registration:
+    enabled: ${APP_REGISTRATION_ENABLED:false}
+  jwt:
+    secret: ${APP_JWT_SECRET}
+  jobs:
+    token: ${APP_JOBS_TOKEN}
+  demo:
+    enabled: ${APP_DEMO_ENABLED:true}
+    password: ${APP_DEMO_PASSWORD:demo-tracker-2026}

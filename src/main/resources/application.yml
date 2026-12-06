@@ -1,0 +1,49 @@
+spring:
+  application:
+    name: application-tracker
+  config:
+    import: optional:file:.env[.properties]
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+server:
+  port: ${PORT:8080}
+  servlet:
+    session:
+      cookie:
+        # Lax (also the browsers' default) states it explicitly: the session cookie isn't sent on
+        # cross-site POSTs, a second layer under CSRF tokens. Prod inherits it.
+        same-site: lax
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+# Local development defaults. Each ${NAME:default} placeholder reads NAME from a real environment
+# variable or from the git-ignored .env file (imported above), falling back to the dev default.
+app:
+  default-timezone: America/New_York
+  registration:
+    enabled: ${APP_REGISTRATION_ENABLED:true}
+  jwt:
+    # DEV ONLY: local development signing key. Never use in production; set APP_JWT_SECRET.
+    secret: ${APP_JWT_SECRET:A7SGk4w2xZ9W1iwwfDdkH+E+UCcaMaDyyl5CC5ImPzNG6yer59EDxJCsTM6u832q}
+    ttl: PT2H
+  jobs:
+    token: ${APP_JOBS_TOKEN:dev-jobs-token}
+  demo:
+    enabled: ${APP_DEMO_ENABLED:false}
+    email: demo@example.com
+    password: ${APP_DEMO_PASSWORD:}

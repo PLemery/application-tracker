@@ -1,0 +1,657 @@
+/* App styles on top of Pico. Loaded from 'self' (CSP: no inline styles). */
+
+/* Top nav. The link list wraps under the brand on narrow screens; the email hides there. */
+.app-nav {
+  flex-wrap: wrap;
+  column-gap: 1rem;
+}
+
+.app-nav ul {
+  flex-wrap: wrap;
+}
+
+.app-nav-user {
+  color: var(--pico-muted-color);
+  font-size: 0.875rem;
+}
+
+.app-nav a[aria-current="page"] {
+  color: var(--pico-primary);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.4em;
+}
+
+@media (max-width: 767px) {
+  .app-nav-user {
+    display: none;
+  }
+}
+
+@media (max-width: 575px) {
+  .app-nav {
+    --pico-nav-element-spacing-vertical: 0.375rem;
+    --pico-nav-element-spacing-horizontal: 0.375rem;
+    justify-content: flex-start;
+    font-size: 0.9375rem;
+  }
+
+  .app-logout button {
+    padding: 0.25rem 0.5rem;
+    font-size: 0.875rem;
+  }
+
+  /* Two rows: brand and Sign out on top, the section links below. The link list's items join the
+     nav's own flex row (display: contents) so Sign out can move up beside the brand. */
+  .app-nav ul.app-nav-links {
+    display: contents;
+  }
+
+  .app-nav-brand {
+    flex: 1 0 auto;
+  }
+
+  .app-nav-signout {
+    order: 1;
+  }
+
+  .app-nav-links > li:not(.app-nav-signout) {
+    order: 2;
+  }
+
+  .app-nav-links > li:first-child {
+    margin-left: calc(var(--pico-nav-element-spacing-horizontal) * -1);
+  }
+}
+
+.app-footer {
+  padding-top: 1rem;
+  padding-bottom: 2rem;
+  font-size: 0.875rem;
+}
+
+.app-footer a {
+  color: var(--pico-muted-color);
+}
+
+/* Screen-reader-only text. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* A button that keeps its content width (Pico makes submit buttons in forms full width). */
+button.app-auto {
+  width: auto;
+}
+
+.app-logout {
+  margin: 0;
+}
+
+.app-logout button {
+  margin: 0;
+  padding: 0.25rem 0.75rem;
+}
+
+.app-auth {
+  max-width: 28rem;
+  padding-top: 2rem;
+}
+
+.app-auth header h1 {
+  margin-bottom: 0.25rem;
+}
+
+.app-lede {
+  margin: 0;
+  color: var(--pico-muted-color);
+}
+
+.app-auth-subhead {
+  font-size: 1.125rem;
+  margin-bottom: 0.75rem;
+}
+
+.app-muted {
+  color: var(--pico-muted-color);
+  font-size: 0.875rem;
+}
+
+.app-flash-message,
+.app-flash-error {
+  padding: 0.75rem 1rem;
+  border-radius: var(--pico-border-radius);
+}
+
+.app-flash-message {
+  background: var(--pico-ins-color);
+  color: var(--pico-primary-inverse);
+}
+
+.app-flash-error {
+  background: var(--pico-del-color);
+  color: var(--pico-primary-inverse);
+}
+
+/* htmx indicators (htmx's own inline indicator styles are disabled for the CSP). */
+.htmx-indicator {
+  opacity: 0;
+  transition: opacity 200ms ease-in;
+}
+
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+  opacity: 1;
+}
+
+/* Page header: title with its main action on the right. */
+.app-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.app-page-header h1 {
+  margin: 0;
+}
+
+/* Applications filter bar. */
+.app-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0 1rem;
+}
+
+.app-filters label {
+  flex: 1 1 12rem;
+}
+
+.app-filters label:first-child {
+  flex: 3 1 18rem;
+}
+
+/* Kept for the no-JS form; htmx submits on input, so it stays quiet. */
+button.app-filter-submit {
+  flex: 0 0 auto;
+  width: auto;
+  margin-bottom: var(--pico-spacing);
+  opacity: 0.6;
+}
+
+/* Status chips with counts. */
+.app-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0;
+  margin-bottom: 1rem;
+}
+
+.app-chips li {
+  list-style: none;
+  margin: 0;
+}
+
+.app-chip {
+  display: inline-block;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: 999px;
+  font-size: 0.875rem;
+  text-decoration: none;
+}
+
+.app-chip[aria-current="true"] {
+  border-color: var(--pico-primary);
+  box-shadow: 0 0 0 1px var(--pico-primary);
+  font-weight: 600;
+}
+
+.app-chip-count {
+  margin-left: 0.25rem;
+  opacity: 0.75;
+}
+
+.app-empty {
+  padding: 2rem 0;
+  text-align: center;
+}
+
+/* Narrow screens: the list drops its lower-priority columns instead of scrolling sideways. */
+@media (max-width: 575px) {
+  .app-list-table .app-col-optional {
+    display: none;
+  }
+
+  /* Tighter cells so every table's key columns fit a phone without scrolling sideways. */
+  main th,
+  main td {
+    padding-inline: 0.375rem;
+    font-size: 0.875rem;
+  }
+
+  main th:first-child,
+  main td:first-child {
+    padding-left: 0;
+  }
+
+  main th:last-child,
+  main td:last-child {
+    padding-right: 0;
+  }
+
+  main td .app-badge {
+    padding-inline: 0.375rem;
+    font-size: 0.75rem;
+  }
+}
+
+.app-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5rem;
+}
+
+.app-error {
+  max-width: 36rem;
+  padding-top: 2rem;
+}
+
+/* Status badges: one class per status (status-<lowercase>), shared by badges and chips. */
+.app-badge {
+  display: inline-block;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.status-saved { background: #e5e7eb; color: #374151; }
+.status-applied { background: #dbeafe; color: #1e40af; }
+.status-oa { background: #ede9fe; color: #5b21b6; }
+.status-interview { background: #fef3c7; color: #92400e; }
+.status-offer { background: #dcfce7; color: #166534; }
+.status-rejected { background: #fee2e2; color: #991b1b; }
+.status-ghosted { background: #f3f4f6; color: #6b7280; }
+.status-withdrawn { background: #fae8ff; color: #86198f; }
+
+/* Dark scheme: dark tinted backgrounds with light text (same selectors as the chart colours below). */
+@media only screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .status-saved { background: #374151; color: #e5e7eb; }
+  :root:not([data-theme]) .status-applied { background: #1e3a8a; color: #dbeafe; }
+  :root:not([data-theme]) .status-oa { background: #4c1d95; color: #ede9fe; }
+  :root:not([data-theme]) .status-interview { background: #78350f; color: #fef3c7; }
+  :root:not([data-theme]) .status-offer { background: #14532d; color: #dcfce7; }
+  :root:not([data-theme]) .status-rejected { background: #7f1d1d; color: #fee2e2; }
+  :root:not([data-theme]) .status-ghosted { background: #1f2937; color: #d1d5db; }
+  :root:not([data-theme]) .status-withdrawn { background: #701a75; color: #fae8ff; }
+}
+
+[data-theme="dark"] .status-saved { background: #374151; color: #e5e7eb; }
+[data-theme="dark"] .status-applied { background: #1e3a8a; color: #dbeafe; }
+[data-theme="dark"] .status-oa { background: #4c1d95; color: #ede9fe; }
+[data-theme="dark"] .status-interview { background: #78350f; color: #fef3c7; }
+[data-theme="dark"] .status-offer { background: #14532d; color: #dcfce7; }
+[data-theme="dark"] .status-rejected { background: #7f1d1d; color: #fee2e2; }
+[data-theme="dark"] .status-ghosted { background: #1f2937; color: #d1d5db; }
+[data-theme="dark"] .status-withdrawn { background: #701a75; color: #fae8ff; }
+
+/* Add/edit application form. */
+.app-form-page {
+  max-width: 56rem;
+}
+
+.app-form fieldset {
+  margin-bottom: 0.5rem;
+}
+
+.app-field-error {
+  color: var(--pico-del-color);
+}
+
+.app-form-actions,
+.app-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+}
+
+.app-form-actions button,
+.app-form-actions [role="button"] {
+  width: auto;
+  margin-bottom: 0;
+}
+
+.app-inline-form {
+  margin: 0;
+}
+
+.app-inline-form button {
+  margin: 0;
+}
+
+.app-danger {
+  --pico-color: var(--pico-del-color);
+  --pico-border-color: var(--pico-del-color);
+}
+
+.app-page-header hgroup {
+  margin: 0;
+}
+
+/* Application detail page. */
+.app-detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 2rem;
+}
+
+@media (min-width: 992px) {
+  .app-detail-grid {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  }
+}
+
+.app-detail section {
+  margin-bottom: 2rem;
+}
+
+/* Section headings clearly below the page title (Pico's h2 is close to its h1). */
+.app-detail h2,
+.app-resumes h2 {
+  font-size: 1.25rem;
+}
+
+.app-detail h3 {
+  font-size: 1rem;
+}
+
+.app-actions {
+  margin-bottom: 1.5rem;
+}
+
+/* User text keeps its line breaks; it is always escaped (th:text). */
+.app-pre-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.app-status-panel {
+  padding: 1rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+}
+
+.app-status-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+/* Comfortable tap targets (44px). */
+.app-status-buttons button {
+  width: auto;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0.5rem 1rem;
+}
+
+.app-status-move-label {
+  margin-bottom: 0.5rem;
+  color: var(--pico-muted-color);
+  font-size: 0.875rem;
+}
+
+.app-panel-message-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.app-panel-message {
+  margin: 0;
+  color: var(--pico-ins-color);
+}
+
+/* The panel's Undo is the main recovery after a mis-tap: a full tap target, like the status buttons. */
+.app-panel-message-row button.app-panel-undo {
+  width: auto;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0.5rem 1rem;
+}
+
+.app-fix-status {
+  margin-bottom: 1rem;
+}
+
+.app-timeline {
+  padding-left: 0;
+}
+
+.app-timeline li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+  list-style: none;
+}
+
+.app-timeline-date {
+  min-width: 7rem;
+  color: var(--pico-muted-color);
+  font-size: 0.875rem;
+}
+
+/* A change reverted by an undo. */
+.app-reverted .app-timeline-date,
+.app-reverted .app-timeline-change {
+  text-decoration: line-through;
+  opacity: 0.6;
+}
+
+.app-tag {
+  display: inline-block;
+  padding: 0 0.5rem;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  color: var(--pico-muted-color);
+}
+
+/* The timeline's "Undo" label: a filled lozenge, so it never reads as the outlined Undo button. */
+.app-tag-undo {
+  border-color: transparent;
+  background: var(--pico-muted-border-color);
+  color: var(--pico-color);
+  font-style: italic;
+}
+
+button.app-small {
+  padding: 0.125rem 0.5rem;
+  font-size: 0.8125rem;
+}
+
+.app-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+
+.app-facts-group {
+  /* Groups a dt/dd pair (an out-of-band swap target) without breaking the two-column grid. */
+  display: contents;
+}
+
+.app-facts dt {
+  color: var(--pico-muted-color);
+}
+
+.app-facts dd {
+  margin: 0;
+}
+
+.app-items {
+  padding-left: 0;
+}
+
+.app-items li {
+  list-style: none;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+}
+
+.app-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.app-item-head .app-inline-form {
+  margin-left: auto;
+}
+
+.app-item-links {
+  display: flex;
+  gap: 1rem;
+  margin: 0.25rem 0 0;
+}
+
+.app-add form {
+  margin-top: 0.5rem;
+}
+
+/* Dashboard. Chart colors are read by dashboard.js; dark values follow Pico's scheme rules. */
+:root {
+  --app-chart-1: #2563eb;
+  --app-chart-2: #d97706;
+}
+
+@media only screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --app-chart-1: #60a5fa;
+    --app-chart-2: #fbbf24;
+  }
+}
+
+[data-theme="dark"] {
+  --app-chart-1: #60a5fa;
+  --app-chart-2: #fbbf24;
+}
+
+.app-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.app-stat {
+  margin: 0;
+}
+
+.app-stat-label {
+  margin: 0;
+  color: var(--pico-muted-color);
+  font-size: 0.875rem;
+}
+
+.app-stat-value {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.app-stat small {
+  display: block;
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+}
+
+.app-charts,
+.app-dashboard-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 1rem;
+}
+
+@media (min-width: 992px) {
+  .app-charts {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .app-dashboard-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0 2rem;
+  }
+}
+
+.app-charts h2,
+.app-dashboard h2 {
+  font-size: 1.125rem;
+}
+
+.app-chart-box {
+  position: relative;
+  height: 16rem;
+}
+
+.app-chart-funnel {
+  height: 14rem;
+}
+
+.app-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Resumes page. */
+.app-resumes {
+  max-width: 56rem;
+}
+
+.app-resume-link {
+  overflow-wrap: anywhere;
+}
+
+.app-demo {
+  margin-bottom: 1.5rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+}
+
+.app-demo form {
+  margin-bottom: 0.5rem;
+}
+
+.app-demo-credentials {
+  margin: 0;
+}
+
+.app-demo h2 {
+  font-size: 1.125rem;
+  margin-bottom: 0.5rem;
+}

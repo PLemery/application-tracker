@@ -1,0 +1,27 @@
+# Render Blueprint: one free Docker web service. The database is Neon (external), so there is no
+# `databases:` section. Setup steps, values to enter and secret rotation: docs/deploy.md.
+services:
+  - type: web
+    name: application-tracker
+    runtime: docker
+    plan: free
+    region: ohio
+    healthCheckPath: /actuator/health/readiness
+    # Deploy a pushed commit only after its GitHub checks (CI) pass.
+    autoDeployTrigger: checksPass
+    envVars:
+      # Neon direct (unpooled) endpoint in JDBC form; see docs/deploy.md step 2.
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false
+      - key: APP_JWT_SECRET
+        generateValue: true
+      - key: APP_JOBS_TOKEN
+        sync: false
+      - key: APP_DEMO_ENABLED
+        value: "true"
+      - key: APP_REGISTRATION_ENABLED
+        value: "false"

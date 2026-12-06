@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{layout :: head('Create account')}"></head>
+<body>
+<main class="container app-auth">
+  <article>
+    <header>
+      <h1>Create account</h1>
+    </header>
+    <p class="app-flash-error" role="alert" th:if="${registerError}" th:text="${registerError}">Error.</p>
+    <form th:action="@{/register}" method="post">
+      <label for="email">Email</label>
+      <input type="email" id="email" name="email" th:value="${email}" autocomplete="username" required autofocus>
+      <label for="password">Password</label>
+      <input type="password" id="password" name="password" autocomplete="new-password" minlength="10" required
+             aria-describedby="password-help">
+      <small id="password-help">At least 10 characters.</small>
+      <label for="timezone">Timezone</label>
+      <select id="timezone" name="timezone">
+        <option th:each="zone : ${timezones}" th:value="${zone.id}" th:text="${zone.label} + ' (' + ${zone.id} + ')'"
+                th:selected="${zone.id == selectedTimezone}">Eastern (America/New_York)</option>
+        <option th:value="${otherValue}" th:selected="${selectedTimezone == otherValue}">Other</option>
+      </select>
+      <label for="otherTimezone">Other timezone (used when "Other" is selected)</label>
+      <input type="text" id="otherTimezone" name="otherTimezone" th:value="${otherTimezone}"
+             placeholder="e.g. Europe/Berlin">
+      <button type="submit">Create account</button>
+    </form>
+    <footer>
+      <p>Already have an account? <a th:href="@{/login}">Sign in</a>.</p>
+    </footer>
+  </article>
+</main>
+<footer th:replace="~{layout :: footer}"></footer>
+</body>
+</html>

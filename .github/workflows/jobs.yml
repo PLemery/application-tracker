@@ -1,0 +1,33 @@
+name: Jobs
+
+# Render's free tier sleeps when idle, so the app has no in-process scheduler: this workflow
+# triggers its background jobs over HTTP (POST /internal/jobs/{name}, guarded by X-Job-Token).
+# Needs the repository variable APP_URL and the secret JOBS_TOKEN; skipped while APP_URL is unset.
+on:
+  schedule:
+    # Every 6 hours (00:00, 06:00, 12:00, 18:00 UTC): demo-reset.
+    - cron: "0 */6 * * *"
+    # M2 adds an email-check entry: - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Job name to trigger
+        required: true
+        default: demo-reset
+
+permissions: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger job
+        if: ${{ vars.APP_URL != '' }}
+        # Values reach the script as env vars, never interpolated into its text.
+        env:
+          JOB: ${{ inputs.job || 'demo-reset' }}
+          TOKEN: ${{ secrets.JOBS_TOKEN }}
+          APP_URL: ${{ vars.APP_URL }}
+        # Retries cover the free-tier cold start.
+        run: |
+          curl --fail-with-body --retry 5 --retry-delay 20 --retry-all-errors --max-time 120 -X POST -H "X-Job-Token: $TOKEN" "$APP_URL/internal/jobs/${JOB}"
