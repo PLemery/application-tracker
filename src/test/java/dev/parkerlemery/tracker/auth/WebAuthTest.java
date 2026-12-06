@@ -385,6 +385,7 @@ class WebAuthTest {
 		assertThat(page).bodyText()
 			.contains("name=\"email\"")
 			.contains("name=\"password\"")
+			.contains("name=\"confirmPassword\"")
 			.contains("name=\"timezone\"")
 			.contains("name=\"otherTimezone\"")
 			.contains("America/Chicago")
@@ -400,7 +401,7 @@ class WebAuthTest {
 		String sessionIdBefore = session.getId();
 
 		MvcTestResult result = mvc.post().uri("/register").session(session).with(csrf())
-			.param("email", email).param("password", "long-enough-pw").param("timezone", "America/Chicago")
+			.param("email", email).param("password", "long-enough-pw").param("confirmPassword", "long-enough-pw").param("timezone", "America/Chicago")
 			.exchange();
 		assertThat(result).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/dashboard");
 
@@ -422,7 +423,7 @@ class WebAuthTest {
 	void registerWithOtherTimezoneUsesTheTextField() {
 		String email = "web-" + UUID.randomUUID() + "@test.local";
 		MvcTestResult result = mvc.post().uri("/register").with(csrf())
-			.param("email", email).param("password", "long-enough-pw").param("timezone", "OTHER")
+			.param("email", email).param("password", "long-enough-pw").param("confirmPassword", "long-enough-pw").param("timezone", "OTHER")
 			.param("otherTimezone", "Europe/Berlin")
 			.exchange();
 		assertThat(result).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/dashboard");
@@ -432,7 +433,7 @@ class WebAuthTest {
 	void registerWithShortPasswordShowsErrorAndKeepsEmail() {
 		String email = "web-" + UUID.randomUUID() + "@test.local";
 		MvcTestResult result = mvc.post().uri("/register").with(csrf())
-			.param("email", email).param("password", "short").param("timezone", "America/Denver")
+			.param("email", email).param("password", "short").param("confirmPassword", "short").param("timezone", "America/Denver")
 			.exchange();
 		assertThat(result).hasStatusOk();
 		assertThat(result).bodyText()
@@ -443,10 +444,31 @@ class WebAuthTest {
 	}
 
 	@Test
+	void registerWithMismatchedConfirmationShowsErrorAndCreatesNoUser() {
+		String email = "web-" + UUID.randomUUID() + "@test.local";
+		MvcTestResult result = mvc.post().uri("/register").with(csrf())
+			.param("email", email).param("password", "long-enough-pw").param("confirmPassword", "long-enough-pX")
+			.param("timezone", "America/Denver")
+			.exchange();
+		assertThat(result).hasStatusOk();
+		assertThat(result).bodyText()
+			.contains(AuthPageController.PASSWORD_MISMATCH_MESSAGE)
+			.contains("value=\"" + email + "\"")
+			.containsPattern("<option[^>]*value=\"America/Denver\"[^>]*selected")
+			.doesNotContain("value=\"long-enough-pw\"")
+			.doesNotContain("value=\"long-enough-pX\"");
+
+		// No account was created: the same email still registers.
+		assertThat(mvc.post().uri("/register").with(csrf())
+			.param("email", email).param("password", "long-enough-pw").param("confirmPassword", "long-enough-pw")
+			.param("timezone", "America/Denver")).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/dashboard");
+	}
+
+	@Test
 	void registerWithExistingEmailShowsError() {
 		TestUsers.TestUser user = testUsers.create();
 		MvcTestResult result = mvc.post().uri("/register").with(csrf())
-			.param("email", user.email()).param("password", "long-enough-pw").param("timezone", "America/New_York")
+			.param("email", user.email()).param("password", "long-enough-pw").param("confirmPassword", "long-enough-pw").param("timezone", "America/New_York")
 			.exchange();
 		assertThat(result).hasStatusOk();
 		assertThat(result).bodyText().contains("An account with this email already exists");

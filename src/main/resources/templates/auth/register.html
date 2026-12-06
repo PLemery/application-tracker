@@ -15,6 +15,9 @@
       <input type="password" id="password" name="password" autocomplete="new-password" minlength="10" required
              aria-describedby="password-help">
       <small id="password-help">At least 10 characters.</small>
+      <label for="confirmPassword">Confirm password</label>
+      <input type="password" id="confirmPassword" name="confirmPassword" autocomplete="new-password" minlength="10"
+             required>
       <label for="timezone">Timezone</label>
       <select id="timezone" name="timezone">
         <option th:each="zone : ${timezones}" th:value="${zone.id}" th:text="${zone.label} + ' (' + ${zone.id} + ')'"
