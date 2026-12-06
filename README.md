@@ -2,8 +2,10 @@
 
 A Spring Boot + PostgreSQL web app for tracking job applications. You paste a job URL and the app fills in the details. After that, it does most of the tracking itself: it reads your job-related emails to update statuses, marks applications as ghosted when they go quiet, notices when postings close, and sends follow-up reminders. A dashboard shows how your search is going.
 
-> **Status:** idea / planning
+> **Status:** Milestone 1 is live at **[application-tracker-21b4.onrender.com](https://application-tracker-21b4.onrender.com)**. Use the "Sign in to the demo" button to try it. Email ingestion (Milestone 2) is next.
 > **Goal:** a resume-quality backend project I'll actually use during my own job search.
+
+![Dashboard of the live demo: funnel, weekly activity, resume performance and upcoming interviews](docs/images/dashboard.png)
 
 ---
 
@@ -100,7 +102,11 @@ To override the dev defaults locally, put `APP_*` settings (`APP_JWT_SECRET`, `A
 
 ## Live demo
 
-*Coming soon:* the live link and demo login go here once Milestone 1 is deployed (Render free web service + Neon Postgres). The free tier sleeps when idle, so the first load can take up to a minute. The demo account is shared and resets every 6 hours. Deployment steps: [`docs/deploy.md`](docs/deploy.md).
+**[application-tracker-21b4.onrender.com](https://application-tracker-21b4.onrender.com)**. Click **Sign in to the demo**, or sign in as `demo@example.com` / `demo-tracker-2026`. The API docs are at [`/swagger-ui.html`](https://application-tracker-21b4.onrender.com/swagger-ui.html).
+
+- It runs on Render's free web service with Neon Postgres. The free tier sleeps when idle, so the first load can take up to a minute.
+- The demo account is shared and resets every 6 hours, when a GitHub Actions cron calls `/internal/jobs/demo-reset`.
+- Deployment steps and the smoke test are in [`docs/deploy.md`](docs/deploy.md).
 
 ---
 
