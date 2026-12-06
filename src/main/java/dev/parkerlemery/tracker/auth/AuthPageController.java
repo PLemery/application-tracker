@@ -36,6 +36,8 @@ class AuthPageController {
 
 	static final String LOCKED_MESSAGE = "Too many attempts. Try again in 15 minutes.";
 
+	static final String PASSWORD_MISMATCH_MESSAGE = "The passwords do not match. Type the same password in both fields.";
+
 	/** Select value meaning "use the free-text timezone field". */
 	static final String OTHER_TIMEZONE = "OTHER";
 
@@ -89,13 +91,17 @@ class AuthPageController {
 	@GetMapping("/register")
 	String registerForm(Model model) {
 		requireRegistrationEnabled();
-		return showRegisterForm(model, new RegisterForm(null, null, properties.defaultTimezone(), null), null);
+		return showRegisterForm(model, new RegisterForm(null, null, null, properties.defaultTimezone(), null), null);
 	}
 
 	@PostMapping("/register")
 	String register(@ModelAttribute RegisterForm form, Model model, HttpServletRequest request,
 			HttpServletResponse response) throws Exception {
 		requireRegistrationEnabled();
+		// Checked before anything else, so a mistyped password never creates an account.
+		if (form.password() == null || !form.password().equals(form.confirmPassword())) {
+			return showRegisterForm(model, form, PASSWORD_MISMATCH_MESSAGE);
+		}
 		String timezone = OTHER_TIMEZONE.equals(form.timezone()) ? form.otherTimezone() : form.timezone();
 		try {
 			userService.register(form.email(), form.password(), timezone);
@@ -157,7 +163,7 @@ class AuthPageController {
 				&& session.getAttribute(WebAttributes.AUTHENTICATION_EXCEPTION) instanceof LockedException;
 	}
 
-	record RegisterForm(String email, String password, String timezone, String otherTimezone) {
+	record RegisterForm(String email, String password, String confirmPassword, String timezone, String otherTimezone) {
 	}
 
 	record TimezoneOption(String id, String label) {

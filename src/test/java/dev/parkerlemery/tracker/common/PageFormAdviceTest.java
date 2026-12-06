@@ -27,7 +27,7 @@ class PageFormAdviceTest {
 		String email = "spaced-" + UUID.randomUUID() + "@test.local";
 		String password = "  spaced pass 123  ";
 		assertThat(mvc.post().uri("/register").with(csrf()).param("email", email).param("password", password)
-			.param("timezone", "America/New_York")).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/dashboard");
+			.param("confirmPassword", password).param("timezone", "America/New_York")).hasStatus(HttpStatus.FOUND).hasRedirectedUrl("/dashboard");
 
 		assertThat(mvc.post().uri("/login").with(csrf()).param("email", email).param("password", password))
 			.hasStatus(HttpStatus.FOUND)
