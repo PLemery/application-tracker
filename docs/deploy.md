@@ -116,21 +116,25 @@ Registration is off in production. To create the one real account:
 - [ ] `POST /api/v1/auth/register` returns 403 ("Registration is disabled") while registration is off.
 - [ ] The manual `demo-reset` run (step 4) succeeded, and a second demo login shows the reset data.
 - [ ] Render → Metrics: memory stays well under 512 MB.
-- [ ] **The lockout uses the real client IP, not a forged one.** Prod reads `X-Forwarded-For` with Tomcat's
-      RemoteIpValve (`server.request.header.forwarded.strategy: web-server`), which trusts only private/internal
-      proxy ranges (10/8, 172.16/12, 192.168/16, 100.64/10, 127/8, ...) and takes the right-most untrusted hop.
-      With a throwaway email (an unknown email locks exactly like a real one), send 5 wrong logins, each with a
-      different forged first hop, then a sixth:
+- [ ] **The lockout uses the real client IP, not a forged one.** Render puts Cloudflare in front of every
+      service. Cloudflare appends its own (changing, public) edge IP to `X-Forwarded-For` and always sets
+      `CF-Connecting-IP` to the real client, so prod reads the client IP from `CF-Connecting-IP` with Tomcat's
+      RemoteIpValve (`server.request.header.forwarded.strategy: web-server` plus
+      `server.tomcat.remoteip.remote-ip-header: CF-Connecting-IP`). The valve only acts on requests from the
+      internal-proxy ranges (10/8, 172.16/12, ...), which covers Render's proxy. With a throwaway email (an
+      unknown email locks exactly like a real one), send 5 wrong logins with forged headers, then a sixth:
       ```sh
       for i in 1 2 3 4 5 6; do curl -s -o /dev/null -w '%{http_code}\n' -X POST https://<app>/api/v1/auth/login \
-        -H 'Content-Type: application/json' -H "X-Forwarded-For: 203.0.113.$i" \
+        -H 'Content-Type: application/json' -H "X-Forwarded-For: 203.0.113.$i" -H "True-Client-IP: 192.0.2.$i" \
         -d '{"email":"lockout-check@example.com","password":"wrong-password-1"}'; done
       ```
-      Expect `401` five times, then `429`. If all six are `401`, the forged header is being trusted: stop and fix
-      it before going live. Then send one more from another network (a phone on mobile data) with the same email:
-      expect `401`. A `429` there means Render's proxy is not in the trusted ranges and every visitor shares the
-      proxy's IP; add its range with `SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES`. Wait 15 minutes, or redeploy, to
-      clear the lock.
+      Expect `401` five times, then `429`. If all six are `401`, the app is not keying on a stable client IP:
+      stop and fix it. (That is what happened on the first deploy, 2026-12-06, when prod still read
+      `X-Forwarded-For`: its right-most untrusted hop was a different Cloudflare edge IP on each request.)
+      A request that sets `CF-Connecting-IP` itself gets Cloudflare's `403` "error code: 1000", so that header
+      can't be forged. Then try once from another network (a phone on mobile data) with the same email: expect
+      the normal "wrong email or password", not "too many attempts". Wait 15 minutes, or redeploy, to clear
+      the lock.
 
 ## 7. Rotating secrets
 

@@ -19,18 +19,23 @@ import dev.parkerlemery.tracker.support.TestUsers;
 
 /**
  * The prod forwarded-header setup on a real Tomcat: {@code web-server} strategy (Tomcat's
- * RemoteIpValve, Boot defaults). Requests come from 127.0.0.1, which is in the default internal-proxy
- * ranges like Render's proxy, so the valve applies. {@code ProdProfileStartupTest} pins that prod
- * uses this strategy. Its own context (and container), because MockMvc bypasses Tomcat's valves.
+ * RemoteIpValve) reading the client IP from {@code CF-Connecting-IP}. On Render, Cloudflare sits in
+ * front of the app: it appends its own (changing, public) edge IP to X-Forwarded-For, so the
+ * right-most untrusted XFF hop is a Cloudflare address, not the client; and it always sets
+ * CF-Connecting-IP to the real client IP (requests that try to send it themselves are rejected at
+ * the edge with error 1000). Requests here come from 127.0.0.1, which is in the default
+ * internal-proxy ranges like Render's 10.x proxy, so the valve applies. {@code ProdProfileStartupTest}
+ * pins the prod settings. Its own context (and container), because MockMvc bypasses Tomcat's valves.
  */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT,
-		properties = "server.request.header.forwarded.strategy=web-server")
+		properties = { "server.request.header.forwarded.strategy=web-server",
+				"server.tomcat.remoteip.remote-ip-header=CF-Connecting-IP" })
 @Import({ TestcontainersConfiguration.class, TestUsers.class })
 @ActiveProfiles("test")
 class ForwardedHeadersTest {
 
-	/** What Render's proxy appends: the address the connection really came from. */
-	private static final String ATTACKER_IP = "198.51.100.7";
+	/** The real client, as Cloudflare reports it in CF-Connecting-IP. */
+	private static final String CLIENT_IP = "198.51.100.7";
 
 	@LocalServerPort
 	int port;
@@ -40,9 +45,11 @@ class ForwardedHeadersTest {
 
 	private final HttpClient http = HttpClient.newHttpClient();
 
-	private int apiLogin(String email, String password, String forwardedFor) throws Exception {
+	/** A login as it arrives through Render: Cloudflare's headers plus a client-controlled XFF prefix. */
+	private int apiLogin(String email, String password, String connectingIp, String forwardedFor) throws Exception {
 		HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/auth/login"))
 			.header("Content-Type", "application/json")
+			.header("CF-Connecting-IP", connectingIp)
 			.header("X-Forwarded-For", forwardedFor)
 			.POST(HttpRequest.BodyPublishers
 				.ofString("{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}"))
@@ -51,17 +58,19 @@ class ForwardedHeadersTest {
 	}
 
 	@Test
-	void spoofedLeftMostForwardedForEntriesDoNotDodgeTheLockout() throws Exception {
+	void lockoutKeysOnTheCloudflareClientIpNotTheForwardedForChain() throws Exception {
 		TestUsers.TestUser user = testUsers.create();
 		for (int i = 0; i < 5; i++) {
-			// A fresh made-up address each time in the client-controlled part of the header.
-			assertThat(apiLogin(user.email(), "wrong-password", "203.0.113." + i + ", " + ATTACKER_IP))
-				.isEqualTo(401);
+			// A made-up client-supplied hop, then the real client, then a different Cloudflare edge each time.
+			String forwardedFor = "203.0.113." + i + ", " + CLIENT_IP + ", 104.16.0." + i;
+			assertThat(apiLogin(user.email(), "wrong-password", CLIENT_IP, forwardedFor)).isEqualTo(401);
 		}
 
-		assertThat(apiLogin(user.email(), user.password(), "203.0.113.99, " + ATTACKER_IP)).as("same real client")
+		assertThat(apiLogin(user.email(), user.password(), CLIENT_IP, "203.0.113.99, " + CLIENT_IP + ", 104.16.0.99"))
+			.as("same real client")
 			.isEqualTo(429);
-		assertThat(apiLogin(user.email(), user.password(), ATTACKER_IP + ", 198.51.100.8")).as("another real client")
+		assertThat(apiLogin(user.email(), user.password(), "198.51.100.8", "198.51.100.8, 104.16.0.1"))
+			.as("another real client")
 			.isEqualTo(200);
 	}
 

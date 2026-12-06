@@ -10,15 +10,21 @@ spring:
       enabled: false
 
 server:
-  # Tomcat's RemoteIpValve handles X-Forwarded-* (Boot 4.2's name for the deprecated
-  # forward-headers-strategy: native). It trusts only the internal-proxy ranges (10/8, 172.16/12,
-  # 192.168/16, 100.64/10, 127/8, ...) and takes the right-most untrusted X-Forwarded-For hop as the
-  # client IP, so a client can't pick its own address by sending the header (the login lockout keys
-  # on it). Spring's "framework" filter would trust the left-most, client-supplied value.
+  # Tomcat's RemoteIpValve resolves the client IP (Boot 4.2's name for the deprecated
+  # forward-headers-strategy: native); the login lockout keys on it. It only acts on requests from the
+  # internal-proxy ranges (10/8, 172.16/12, 192.168/16, 100.64/10, 127/8, ...), which covers Render's proxy.
+  # The IP comes from CF-Connecting-IP, not X-Forwarded-For: Render fronts every service with Cloudflare,
+  # which appends its own changing public edge IP to X-Forwarded-For (so the right-most untrusted hop is
+  # Cloudflare, not the client, and the lockout never fires), and which always sets CF-Connecting-IP to the
+  # real client (a request that tries to send that header itself is rejected at the edge, error 1000).
+  # Checked live on 2026-12-06: see docs/deploy.md step 6.
   request:
     header:
       forwarded:
         strategy: web-server
+  tomcat:
+    remoteip:
+      remote-ip-header: CF-Connecting-IP
   servlet:
     session:
       cookie:

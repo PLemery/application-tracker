@@ -50,10 +50,13 @@ class ProdProfileStartupTest {
 			assertThat(ctx.getEnvironment().getProperty("spring.datasource.hikari.maximum-pool-size")).isEqualTo("4");
 			assertThat(ctx.getEnvironment().getProperty("server.servlet.session.cookie.secure")).isEqualTo("true");
 			assertThat(ctx.getEnvironment().getProperty("server.servlet.session.cookie.same-site")).isEqualTo("lax");
-			// Tomcat's RemoteIpValve (right-most untrusted X-Forwarded-For hop), not Spring's left-most one.
+			// Tomcat's RemoteIpValve, not Spring's filter (which trusts the left-most, client-supplied XFF value).
 			assertThat(ctx.getEnvironment().getProperty("server.request.header.forwarded.strategy"))
 				.isEqualTo("web-server");
 			assertThat(ctx.getEnvironment().getProperty("server.forward-headers-strategy")).isNull();
+			// Behind Render's Cloudflare edge the client is CF-Connecting-IP; XFF's right-most hop is Cloudflare.
+			assertThat(ctx.getEnvironment().getProperty("server.tomcat.remoteip.remote-ip-header"))
+				.isEqualTo("CF-Connecting-IP");
 			assertThat(ctx.getEnvironment().getProperty("spring.docker.compose.enabled")).isEqualTo("false");
 		}
 	}
