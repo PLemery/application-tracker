@@ -49,6 +49,9 @@ public class InboundEmail {
 	@Column(name = "body_text", nullable = false, updatable = false)
 	private String bodyText;
 
+	@Column(name = "is_bulk", nullable = false, updatable = false)
+	private boolean bulk;
+
 	@Enumerated(EnumType.STRING)
 	@Column(nullable = false)
 	private InboundEmailState state;
@@ -98,6 +101,7 @@ public class InboundEmail {
 		this.subject = message.subject();
 		this.receivedAt = receivedAt(message.sentAt(), fetchedAt);
 		this.bodyText = message.bodyText();
+		this.bulk = message.bulk();
 		this.fetchedAt = fetchedAt;
 		this.state = InboundEmailState.RECEIVED;
 	}
@@ -178,6 +182,11 @@ public class InboundEmail {
 
 	public String getBodyText() {
 		return bodyText;
+	}
+
+	/** Whether it was sent as bulk mail (list headers). */
+	public boolean isBulk() {
+		return bulk;
 	}
 
 	public InboundEmailState getState() {

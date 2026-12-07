@@ -313,6 +313,54 @@ class MimeMessagesTest {
 		assertThat(m.bodyText()).isEqualTo("Hello.");
 	}
 
+	@Test
+	void listUnsubscribeMarksBulk() {
+		EmailMessage m = parse(withHeader("List-Unsubscribe: <mailto:unsubscribe@alerts.example>"));
+
+		assertThat(m.bulk()).isTrue();
+	}
+
+	@Test
+	void listIdMarksBulk() {
+		EmailMessage m = parse(withHeader("List-Id: Job Alerts <alerts.jobs.example>"));
+
+		assertThat(m.bulk()).isTrue();
+	}
+
+	@Test
+	void precedenceBulkMarksBulk() {
+		assertThat(parse(withHeader("Precedence: bulk")).bulk()).isTrue();
+		assertThat(parse(withHeader("Precedence: LIST")).bulk()).isTrue();
+		assertThat(parse(withHeader("Precedence:  Junk ")).bulk()).isTrue();
+	}
+
+	@Test
+	void precedenceFirstClassIsNotBulk() {
+		EmailMessage m = parse(withHeader("Precedence: first-class"));
+
+		assertThat(m.bulk()).isFalse();
+	}
+
+	@Test
+	void noListHeadersIsNotBulk() {
+		EmailMessage m = parse(withHeader("X-Mailer: Acme ATS"));
+
+		assertThat(m.bulk()).isFalse();
+	}
+
+	private static String withHeader(String header) {
+		return """
+				From: Job Alerts <alerts@jobs.example>
+				Subject: 25 new jobs for you
+				Date: Sat, 05 Dec 2026 09:30:00 +0000
+				Message-ID: <alert-1@jobs.example>
+				%s
+				Content-Type: text/plain
+
+				New jobs.
+				""".formatted(header);
+	}
+
 	private static EmailMessage parse(String eml) {
 		return MimeMessages.parse(new ByteArrayInputStream(crlf(eml)), NOW);
 	}

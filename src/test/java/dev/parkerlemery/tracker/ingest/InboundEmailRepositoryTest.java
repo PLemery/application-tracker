@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,6 +63,33 @@ class InboundEmailRepositoryTest {
 			.single();
 		assertThat(row[0]).isNull();
 		assertThat(row[1]).isEqualTo(FETCHED);
+	}
+
+	@Test
+	void insertIfAbsentStoresBulkFlag() {
+		long u = user();
+		EmailMessage bulk = new EmailMessage("<bulk@mail>", "alerts@jobs.example", "Job Alerts", "New jobs for you",
+				FETCHED, "25 new jobs.", true);
+		EmailMessage personal = message("<personal@mail>", FETCHED);
+
+		assertThat(repository.insertIfAbsent(u, bulk, FETCHED)).isTrue();
+		assertThat(repository.insertIfAbsent(u, personal, FETCHED)).isTrue();
+
+		assertThat(personal.bulk()).isFalse();
+		assertThat(jdbc.sql("SELECT is_bulk FROM inbound_emails WHERE user_id = ? AND message_id = ?")
+			.param(u)
+			.param("<bulk@mail>")
+			.query(Boolean.class)
+			.single()).isTrue();
+		var byMessage = repository.findReceivedIds(u, 10)
+			.stream()
+			.map(id -> repository.findByIdAndUserId(id, u).orElseThrow())
+			.collect(Collectors.toMap(InboundEmail::getMessageId, InboundEmail::isBulk));
+		assertThat(byMessage).containsEntry("<bulk@mail>", true).containsEntry("<personal@mail>", false);
+		EmailMessage saved = new EmailMessage("<saved-bulk@mail>", "alerts@jobs.example", null, "More jobs", FETCHED,
+				"", true);
+		long savedId = repository.saveAndFlush(new InboundEmail(u, saved, FETCHED)).getId();
+		assertThat(repository.findById(savedId).orElseThrow().isBulk()).isTrue();
 	}
 
 	@Test

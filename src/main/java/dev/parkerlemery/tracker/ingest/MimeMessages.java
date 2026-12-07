@@ -11,6 +11,7 @@ import java.util.Date;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Properties;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.jsoup.Jsoup;
@@ -44,6 +45,9 @@ final class MimeMessages {
 
 	private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
+	/** {@code Precedence} values that mark bulk mail. */
+	private static final Set<String> BULK_PRECEDENCE = Set.of("bulk", "list", "junk");
+
 	private static final Pattern HORIZONTAL_SPACE = Pattern.compile("[ \\t\\u00A0\\u2007\\u202F]+");
 
 	private MimeMessages() {
@@ -62,7 +66,8 @@ final class MimeMessages {
 	/**
 	 * Parses a message. {@code fromAddress} is lowercased ({@code "unknown"} if there is no usable
 	 * {@code From}), {@code subject} and {@code bodyText} are never null, and {@code sentAt} is the
-	 * {@code Date} header, or {@code now} if it is missing or in the future.
+	 * {@code Date} header, or {@code now} if it is missing or in the future. {@code bulk} is set by
+	 * {@link #isBulk}.
 	 */
 	static EmailMessage parse(MimeMessage message, Instant now) {
 		try {
@@ -72,7 +77,7 @@ final class MimeMessages {
 			String fromName = from == null || isBlank(from.getPersonal()) ? null : clean(from.getPersonal()).strip();
 			String subject = message.getSubject() == null ? "" : clean(message.getSubject()).strip();
 			return new EmailMessage(messageId(message), fromAddress, fromName, subject, sentAt(message, now),
-					body(message));
+					body(message), isBulk(message));
 		}
 		catch (MessagingException ex) {
 			throw new IllegalArgumentException("Unreadable email", ex);
@@ -94,6 +99,31 @@ final class MimeMessages {
 			// a malformed From header is treated as missing
 		}
 		return null;
+	}
+
+	/**
+	 * Whether the message was sent as bulk mail: it has a {@code List-Unsubscribe} or {@code List-Id}
+	 * header, or {@code Precedence} is {@code bulk}, {@code list} or {@code junk} (any case). A header
+	 * that cannot be read counts as absent, so this never makes an email unreadable.
+	 */
+	private static boolean isBulk(MimeMessage message) {
+		try {
+			if (message.getHeader("List-Unsubscribe") != null || message.getHeader("List-Id") != null) {
+				return true;
+			}
+			String[] precedence = message.getHeader("Precedence");
+			if (precedence != null) {
+				for (String value : precedence) {
+					if (value != null && BULK_PRECEDENCE.contains(value.strip().toLowerCase(Locale.ROOT))) {
+						return true;
+					}
+				}
+			}
+		}
+		catch (MessagingException | RuntimeException ex) {
+			// an unreadable header is treated as missing
+		}
+		return false;
 	}
 
 	private static String messageId(MimeMessage message) throws MessagingException {

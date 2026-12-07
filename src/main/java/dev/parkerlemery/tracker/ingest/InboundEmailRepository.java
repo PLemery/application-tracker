@@ -33,7 +33,7 @@ public interface InboundEmailRepository extends JpaRepository<InboundEmail, Long
 	default boolean insertIfAbsent(long userId, EmailMessage m, Instant fetchedAt) {
 		return insertRow(userId, m.messageId(), m.fromAddress(), m.fromName(), m.subject(),
 				Timestamp.from(InboundEmail.receivedAt(m.sentAt(), fetchedAt)), m.bodyText(),
-				Timestamp.from(fetchedAt)) == 1;
+				m.bulk(), Timestamp.from(fetchedAt)) == 1;
 	}
 
 	/** Raw insert with no received-at clamp; callers must use {@link #insertIfAbsent} instead. */
@@ -41,12 +41,13 @@ public interface InboundEmailRepository extends JpaRepository<InboundEmail, Long
 	@Modifying
 	@Query(value = """
 			INSERT INTO inbound_emails (user_id, message_id, from_address, from_name, subject, received_at,
-			                            body_text, fetched_at)
-			VALUES (:userId, :messageId, :fromAddress, :fromName, :subject, :receivedAt, :bodyText, :fetchedAt)
+			                            body_text, is_bulk, fetched_at)
+			VALUES (:userId, :messageId, :fromAddress, :fromName, :subject, :receivedAt, :bodyText, :bulk,
+			        :fetchedAt)
 			ON CONFLICT (user_id, message_id) DO NOTHING""", nativeQuery = true)
 	int insertRow(@Param("userId") long userId, @Param("messageId") String messageId,
 			@Param("fromAddress") String fromAddress, @Param("fromName") String fromName,
 			@Param("subject") String subject, @Param("receivedAt") Timestamp receivedAt,
-			@Param("bodyText") String bodyText, @Param("fetchedAt") Timestamp fetchedAt);
+			@Param("bodyText") String bodyText, @Param("bulk") boolean bulk, @Param("fetchedAt") Timestamp fetchedAt);
 
 }
