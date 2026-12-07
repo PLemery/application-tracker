@@ -161,6 +161,59 @@ class EmailMatcherTest {
 		assertThat(result).isEqualTo(MatchResult.none());
 	}
 
+	@Test
+	void extractedCompanyVetoesBodyMatch() {
+		var result = matcher.match(
+				email("no-reply@greenhouse.io", "Hiring Team", "Next steps", "Please block 30 minutes for a call."),
+				new EmailExtraction("Northwind", null, 0.95), DetectedStatus.INTERVIEW,
+				List.of(app(1, "Block", null, "Engineer")));
+
+		assertThat(result).isEqualTo(MatchResult.none());
+	}
+
+	@Test
+	void extractedCompanyThatIsACandidateWins() {
+		var result = matcher.match(
+				email("no-reply@greenhouse.io", "Hiring Team", "Next steps", "Please block 30 minutes for a call."),
+				new EmailExtraction("Acme", null, 0.95), DetectedStatus.INTERVIEW,
+				List.of(app(1, "Block", null, "Engineer"), app(2, "Acme", null, "Engineer")));
+
+		assertThat(result).isEqualTo(MatchResult.matched(2));
+	}
+
+	@Test
+	void unknownCompanySenderNeverMatchesFromBodyText() {
+		var candidates = List.of(app(1, "Block", null, "Engineer"));
+
+		var fromBody = matcher.match(email("talent@northwind.com", "Northwind Talent", "Next steps",
+				"Please block 30 minutes for a call."), EmailExtraction.NONE, DetectedStatus.INTERVIEW, candidates);
+		var fromSubject = matcher.match(email("talent@northwind.com", null, "Block your calendar", ""),
+				EmailExtraction.NONE, DetectedStatus.INTERVIEW, candidates);
+		var fromDisplayName = matcher.match(email("talent@northwind.com", "Block via Northwind", "Hi", ""),
+				EmailExtraction.NONE, DetectedStatus.INTERVIEW, candidates);
+
+		assertThat(fromBody).isEqualTo(MatchResult.none());
+		assertThat(fromSubject).isEqualTo(MatchResult.none());
+		assertThat(fromDisplayName).isEqualTo(MatchResult.matched(1));
+	}
+
+	@Test
+	void storedNameWithLegalSuffixMatchesTheBareName() {
+		var result = matcher.match(email("no-reply@greenhouse.io", null, "Thanks for applying to Stripe", ""),
+				EmailExtraction.NONE, DetectedStatus.APPLIED, List.of(app(1, "Stripe, Inc.", null, "Engineer")));
+
+		assertThat(result).isEqualTo(MatchResult.matched(1));
+	}
+
+	@Test
+	void jobSiteDisplayNameDoesNotNameTheJobSiteItself() {
+		var result = matcher.match(
+				email("jobalerts-noreply@linkedin.com", "LinkedIn Job Alerts", "New jobs for you", ""),
+				EmailExtraction.NONE, DetectedStatus.IGNORE, List.of(app(1, "LinkedIn", null, "Engineer")));
+
+		assertThat(result).isEqualTo(MatchResult.none());
+	}
+
 	private static EmailMessage email(String from, String fromName, String subject, String body) {
 		return new EmailMessage("<id@test>", from, fromName, subject, Instant.parse("2026-12-06T12:00:00Z"), body);
 	}

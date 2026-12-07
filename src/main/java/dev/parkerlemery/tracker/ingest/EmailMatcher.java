@@ -36,11 +36,18 @@ public class EmailMatcher {
 		Optional<String> senderKey = Names.senderCompanyKey(email.fromAddress());
 		String body = email.bodyText() == null ? null
 				: email.bodyText().substring(0, Math.min(BODY_CHARS, email.bodyText().length()));
+		// A sender at a company we do not track writes about that company; its free text naming one of ours
+		// ("please block 30 minutes") is chance, so only its display name may still name a company.
+		boolean freeTextAllowed = senderKey.isEmpty()
+				|| companies.entrySet().stream().anyMatch(e -> matchesSender(senderKey.get(), e.getKey(), e.getValue()));
+		// A job site's display name ("LinkedIn Job Alerts") names the site, not an employer.
+		Optional<String> siteKey = Names.isJobSiteSender(email.fromAddress()) ? Names.siteKey(email.fromAddress())
+				: Optional.empty();
 		List<Predicate<String>> levels = List.of(
 				key -> senderKey.isPresent() && matchesSender(senderKey.get(), key, companies.get(key)),
-				key -> named(email.fromName(), key, companies.get(key), found, true),
-				key -> named(email.subject(), key, companies.get(key), found, false),
-				key -> named(body, key, companies.get(key), found, false));
+				key -> !siteKey.equals(Optional.of(key)) && named(email.fromName(), key, companies.get(key), found, true),
+				key -> freeTextAllowed && named(email.subject(), key, companies.get(key), found, false),
+				key -> freeTextAllowed && named(body, key, companies.get(key), found, false));
 
 		List<String> hits = List.of();
 		for (Predicate<String> level : levels) {
@@ -60,7 +67,18 @@ public class EmailMatcher {
 				.toList());
 		}
 
-		List<MatchCandidate> apps = companies.get(hits.getFirst());
+		String hit = hits.getFirst();
+		String extractedKey = Names.companyKey(found.company());
+		if (!extractedKey.isEmpty() && !extractedKey.equals(hit)) {
+			// The extractor read a different company: it is more specific than a mention if we track it, and
+			// otherwise the email is about a company we do not track.
+			if (!companies.containsKey(extractedKey)) {
+				return MatchResult.none();
+			}
+			hit = extractedKey;
+		}
+
+		List<MatchCandidate> apps = companies.get(hit);
 		String title = found.title();
 		if (title != null && !title.isBlank()) {
 			List<MatchCandidate> titled = apps.stream().filter(c -> Names.titlesMatch(c.title(), title)).toList();
@@ -89,7 +107,9 @@ public class EmailMatcher {
 		if (text == null || (!shortKeysAllowed && companyKey.length() < MIN_TEXT_KEY_LENGTH)) {
 			return false;
 		}
-		boolean byName = apps.stream().anyMatch(c -> Names.containsPhrase(text, c.companyName()));
+		boolean byName = apps.stream()
+			.anyMatch(c -> Names.containsPhrase(text, c.companyName())
+					|| Names.containsPhrase(text, Names.withoutLegalSuffix(c.companyName())));
 		boolean byExtraction = extraction.company() != null
 				&& companyKey.equals(Names.companyKey(extraction.company()))
 				&& Names.containsPhrase(text, extraction.company());

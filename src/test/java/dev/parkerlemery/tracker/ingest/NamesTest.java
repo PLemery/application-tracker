@@ -55,6 +55,39 @@ class NamesTest {
 		assertThat(Names.senderCompanyKey("hr@jane-street.com")).contains("janestreet");
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { "noreply@calendly.com", "no-reply@goodtime.io", "no-reply@zoom.us", "x@mail.calendly.com" })
+	void schedulingSendersNameNoCompanyAndAreNotJobSites(String from) {
+		assertThat(Names.senderCompanyKey(from)).isEmpty();
+		assertThat(Names.isJobSiteSender(from)).isFalse();
+	}
+
+	@Test
+	void apexWorkdayHasNoTenant() {
+		assertThat(Names.senderCompanyKey("noreply@myworkday.com")).isEmpty();
+	}
+
+	@Test
+	void googleIsAnOrdinaryCompanyDomain() {
+		assertThat(Names.senderCompanyKey("recruiting@google.com")).contains("google");
+	}
+
+	@Test
+	void siteKeyIsTheRegistrableLabelEvenForJobSites() {
+		assertThat(Names.siteKey("jobalerts-noreply@linkedin.com")).contains("linkedin");
+		assertThat(Names.siteKey("no-reply@us.greenhouse-mail.io")).contains("greenhousemail");
+		assertThat(Names.siteKey(null)).isEmpty();
+	}
+
+	@Test
+	void withoutLegalSuffixDropsTheSuffixAndItsPunctuation() {
+		assertThat(Names.withoutLegalSuffix("Stripe, Inc.")).isEqualTo("Stripe");
+		assertThat(Names.withoutLegalSuffix("Acme LLC")).isEqualTo("Acme");
+		assertThat(Names.withoutLegalSuffix("Jane Street")).isEqualTo("Jane Street");
+		assertThat(Names.withoutLegalSuffix("Company")).isEqualTo("Company");
+		assertThat(Names.withoutLegalSuffix("Disco")).isEqualTo("Disco");
+	}
+
 	@Test
 	void senderCompanyKeyIsEmptyForUnusableAddresses() {
 		assertThat(Names.senderCompanyKey(null)).isEmpty();
@@ -111,6 +144,25 @@ class NamesTest {
 		assertThat(Names.titlesMatch("Senior Software Engineer", "Software Engineer")).isTrue();
 		assertThat(Names.titlesMatch("Software Engineer", "Data Analyst")).isFalse();
 		assertThat(Names.titlesMatch("Engineer", "Engineering Manager")).isFalse();
+	}
+
+	@Test
+	void titlesMatchNormalizesSeniorityAndLevels() {
+		assertThat(Names.titlesMatch("Sr. Software Engineer", "Senior Software Engineer")).isTrue();
+		assertThat(Names.titlesMatch("Sr Software Engineer", "senior software engineer")).isTrue();
+		assertThat(Names.titlesMatch("Jr. Analyst", "Junior Analyst")).isTrue();
+		assertThat(Names.titlesMatch("Software Engineer II", "Software Engineer 2")).isTrue();
+		assertThat(Names.titlesMatch("Software Engineer III", "Software Engineer 3")).isTrue();
+		assertThat(Names.titlesMatch("Software Engineer II", "Software Engineer III")).isFalse();
+	}
+
+	@Test
+	void titlesMatchTreatsHyphensAsWordJoins() {
+		assertThat(Names.titlesMatch("Front-end Engineer", "Frontend Engineer")).isTrue();
+		assertThat(Names.titlesMatch("Front end Engineer", "Frontend Engineer")).isTrue();
+		assertThat(Names.titlesMatch("Front-end Engineer", "Front end Engineer")).isTrue();
+		assertThat(Names.titlesMatch("Senior Frontend Engineer", "Front-End Engineer")).isTrue();
+		assertThat(Names.titlesMatch("Frontend Engineer", "Front Engineer")).isFalse();
 	}
 
 	@Test

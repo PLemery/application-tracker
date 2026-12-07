@@ -1,10 +1,11 @@
 package dev.parkerlemery.tracker.ingest;
 
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.HashSet;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -21,6 +22,9 @@ final class Names {
 	/** Personal mail providers: the domain names no employer. */
 	private static final Set<String> MAIL_PROVIDER_DOMAINS = Set.of("gmail.com", "outlook.com", "yahoo.com");
 
+	/** Scheduling and meeting services: their invites concern a job, but the domain names no employer. */
+	private static final Set<String> SCHEDULING_DOMAINS = Set.of("calendly.com", "goodtime.io", "zoom.us");
+
 	private static final String WORKDAY_DOMAIN = "myworkday.com";
 
 	private static final Set<String> LEGAL_SUFFIXES = Set.of("inc", "llc", "ltd", "corp", "corporation", "co",
@@ -28,6 +32,14 @@ final class Names {
 
 	/** Second-level labels under a country code that are not the registrant's name ({@code co} in {@code acme.co.uk}). */
 	private static final Set<String> COUNTRY_SECOND_LEVELS = Set.of("co", "com", "org", "net", "ac", "gov", "edu");
+
+	/** A trailing legal suffix with the punctuation and spacing before it ({@code ", Inc."}). */
+	private static final Pattern TRAILING_LEGAL_SUFFIX = Pattern.compile(
+			"[\\s,]+(?:" + String.join("|", LEGAL_SUFFIXES) + ")\\.?\\s*$", Pattern.CASE_INSENSITIVE);
+
+	/** Title words written several ways, mapped to one spelling. */
+	private static final Map<String, String> TITLE_WORDS = Map.of("sr", "senior", "jr", "junior", "ii", "2", "iii",
+			"3");
 
 	private static final Pattern NON_ALPHANUMERIC = Pattern.compile("[^\\p{Alnum}]+", Pattern.UNICODE_CHARACTER_CLASS);
 
@@ -82,37 +94,86 @@ final class Names {
 		return pattern.matcher(text).find();
 	}
 
-	/** Whether two job titles name the same job: equal word sequences, or one sequence inside the other. */
+	/**
+	 * Whether two job titles name the same job: equal word sequences, or one sequence inside the other.
+	 * {@code Sr}/{@code Jr} mean senior/junior, {@code II}/{@code III} mean 2/3, and words may be joined or split
+	 * ({@code Front-end}, {@code Front end} and {@code Frontend} are the same), but a match never ends inside a word.
+	 */
 	static boolean titlesMatch(String a, String b) {
-		List<String> left = words(a);
-		List<String> right = words(b);
+		List<String> left = titleWords(a);
+		List<String> right = titleWords(b);
 		if (left.isEmpty() || right.isEmpty()) {
 			return false;
 		}
-		return left.size() >= right.size() ? Collections.indexOfSubList(left, right) >= 0
-				: Collections.indexOfSubList(right, left) >= 0;
+		return containsJoined(left, right) || containsJoined(right, left);
+	}
+
+	/** Whether {@code inner}'s letters appear in {@code outer}'s, starting and ending on {@code outer}'s word breaks. */
+	private static boolean containsJoined(List<String> outer, List<String> inner) {
+		String joinedOuter = String.join("", outer);
+		String joinedInner = String.join("", inner);
+		Set<Integer> breaks = new HashSet<>();
+		int position = 0;
+		breaks.add(position);
+		for (String word : outer) {
+			position += word.length();
+			breaks.add(position);
+		}
+		for (int start = joinedOuter.indexOf(joinedInner); start >= 0; start = joinedOuter.indexOf(joinedInner,
+				start + 1)) {
+			if (breaks.contains(start) && breaks.contains(start + joinedInner.length())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static List<String> titleWords(String title) {
+		return words(title).stream().map(word -> TITLE_WORDS.getOrDefault(word, word)).toList();
+	}
+
+	/**
+	 * The sender domain's own registrable label, whatever kind of site it is ({@code linkedin.com} gives
+	 * {@code linkedin}). Unlike {@link #senderCompanyKey} it does not skip job sites or mail providers.
+	 */
+	static Optional<String> siteKey(String fromAddress) {
+		return domainOf(fromAddress).flatMap(Names::registrableKey);
+	}
+
+	/** The name with a trailing legal suffix and its punctuation dropped ({@code "Stripe, Inc."} → {@code "Stripe"}). */
+	static String withoutLegalSuffix(String name) {
+		if (name == null) {
+			return null;
+		}
+		String stripped = TRAILING_LEGAL_SUFFIX.matcher(name).replaceFirst("").strip();
+		return words(stripped).isEmpty() ? name : stripped;
 	}
 
 	private static Optional<String> hostKey(String host) {
-		if (isUnder(host, JOB_SITE_DOMAINS) || isUnder(host, MAIL_PROVIDER_DOMAINS)) {
+		if (isUnder(host, JOB_SITE_DOMAINS) || isUnder(host, MAIL_PROVIDER_DOMAINS)
+				|| isUnder(host, SCHEDULING_DOMAINS) || host.equals(WORKDAY_DOMAIN)) {
 			return Optional.empty();
 		}
-		List<String> labels = List.of(host.split("\\."));
+		if (isUnder(host, Set.of(WORKDAY_DOMAIN))) {
+			return alphanumericKey(host.substring(0, host.indexOf('.')));
+		}
+		return registrableKey(host);
+	}
+
+	private static Optional<String> registrableKey(String host) {
+		List<String> labels = List.of(host.split("\\.", -1));
 		if (labels.size() < 2 || labels.stream().anyMatch(String::isEmpty)) {
 			return Optional.empty();
 		}
-		String label;
-		if (isUnder(host, Set.of(WORKDAY_DOMAIN))) {
-			label = labels.getFirst();
+		int registrable = labels.size() - 2;
+		if (labels.getLast().length() == 2 && labels.size() >= 3
+				&& COUNTRY_SECOND_LEVELS.contains(labels.get(registrable))) {
+			registrable--;
 		}
-		else {
-			int registrable = labels.size() - 2;
-			String tld = labels.getLast();
-			if (tld.length() == 2 && labels.size() >= 3 && COUNTRY_SECOND_LEVELS.contains(labels.get(registrable))) {
-				registrable--;
-			}
-			label = labels.get(registrable);
-		}
+		return alphanumericKey(labels.get(registrable));
+	}
+
+	private static Optional<String> alphanumericKey(String label) {
 		String key = NON_ALPHANUMERIC.matcher(label).replaceAll("");
 		return key.isEmpty() ? Optional.empty() : Optional.of(key);
 	}
