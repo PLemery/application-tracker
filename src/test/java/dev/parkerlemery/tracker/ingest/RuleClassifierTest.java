@@ -7,6 +7,7 @@ import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** {@link RuleClassifier} over the fixture corpus, plus the guards that keep boilerplate from misfiring. */
 class RuleClassifierTest {
@@ -40,7 +41,8 @@ class RuleClassifierTest {
 			"confirmation-fraud-warning.eml, APPLIED",
 			"confirmation-process-boilerplate.eml, APPLIED",
 			"bulk-newsletter-interview-tips.eml, IGNORE",
-			"rejection-thanks-when-reviewed.eml, REJECTED" })
+			"rejection-thanks-when-reviewed.eml, REJECTED",
+			"confirmation-qualified-candidates-interview.eml, APPLIED" })
 	void classifiesFixture(String file, DetectedStatus status) {
 		Classification result = classifier.classify(EmailFixtures.load(file));
 
@@ -239,6 +241,61 @@ class RuleClassifierTest {
 	@Test
 	void pluralCandidatesAsObjectAreNotGeneric() {
 		Classification result = classify("Update", "We have decided to move forward with more qualified candidates.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "we are unable to move forward with your application.",
+			"we are not able to move forward with your candidacy.",
+			"at this time we are not moving forward with your application.",
+			"we will not be proceeding with your application." })
+	void rejectionWithoutUnfortunatelyIsNotLostToTheThankYou(String sentence) {
+		Classification result = classify("Your application",
+				"Thank you for applying for the Backend Engineer role. After careful review, " + sentence);
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void conditionalUnableToMoveForwardIsNotARejection() {
+		assertThat(classify("Thank you for applying",
+				"Thank you for applying. If we are unable to move forward with your application, we will let you know.")
+			.status()).isNotEqualTo(DetectedStatus.REJECTED);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "We will notify you when the position has been filled.",
+			"When the position has been filled, you will receive an email." })
+	void positionFilledAsAFutureEventIsNotARejection(String sentence) {
+		Classification result = classify("Thank you for applying", "Thank you for applying. " + sentence);
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.APPLIED);
+	}
+
+	@Test
+	void positionFilledAsAFactIsARejection() {
+		Classification result = classify("Update", "We regret to inform you that the position has been filled.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void thoseAsASubjectWithoutWhoIsNotGeneric() {
+		Classification result = classify("Update",
+				"Those were difficult decisions, but we have decided to move forward with other candidates.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void highVolumeDoesNotHideAStrongRejection() {
+		Classification result = classify("Update",
+				"Thank you for applying. Unfortunately, given the large number of applicants, we have decided to move forward with other candidates.");
 
 		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
 		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
