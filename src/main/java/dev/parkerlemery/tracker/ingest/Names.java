@@ -85,6 +85,16 @@ final class Names {
 			.orElse(false);
 	}
 
+	/**
+	 * The tenant of a Workday sender, title-cased for display ({@code acme.wd5.myworkday.com} → {@code Acme}), or
+	 * empty for any other sender.
+	 */
+	static Optional<String> workdayTenant(String fromAddress) {
+		return domainOf(fromAddress).filter(host -> host.endsWith("." + WORKDAY_DOMAIN))
+			.flatMap(host -> alphanumericKey(host.substring(0, host.indexOf('.'))))
+			.map(key -> Character.toUpperCase(key.charAt(0)) + key.substring(1));
+	}
+
 	/** Whether {@code text} contains {@code phrase} as whole words, ignoring case and spacing between words. */
 	static boolean containsPhrase(String text, String phrase) {
 		if (text == null || phrase == null || phrase.isBlank()) {
