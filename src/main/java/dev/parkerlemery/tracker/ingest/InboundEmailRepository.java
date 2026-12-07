@@ -1,0 +1,51 @@
+package dev.parkerlemery.tracker.ingest;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
+
+public interface InboundEmailRepository extends JpaRepository<InboundEmail, Long> {
+
+	Optional<InboundEmail> findByIdAndUserId(long id, long userId);
+
+	long countByUserIdAndState(long userId, InboundEmailState state);
+
+	/** Ids of this user's unprocessed ({@code RECEIVED}) emails, oldest first. */
+	@Query(value = """
+			SELECT id FROM inbound_emails
+			 WHERE user_id = :userId AND state = 'RECEIVED'
+			 ORDER BY received_at, id
+			 LIMIT :limit""", nativeQuery = true)
+	List<Long> findReceivedIds(@Param("userId") long userId, @Param("limit") int limit);
+
+	/**
+	 * Stores the message unless this user already has one with its message id (the
+	 * {@code inbound_emails_user_message_uq} constraint). Returns whether a row was inserted. The
+	 * received time is clamped as in {@link InboundEmail#InboundEmail(long, EmailMessage, Instant)}.
+	 */
+	default boolean insertIfAbsent(long userId, EmailMessage m, Instant fetchedAt) {
+		return insertRow(userId, m.messageId(), m.fromAddress(), m.fromName(), m.subject(),
+				Timestamp.from(InboundEmail.receivedAt(m.sentAt(), fetchedAt)), m.bodyText(),
+				Timestamp.from(fetchedAt)) == 1;
+	}
+
+	@Transactional
+	@Modifying
+	@Query(value = """
+			INSERT INTO inbound_emails (user_id, message_id, from_address, from_name, subject, received_at,
+			                            body_text, fetched_at)
+			VALUES (:userId, :messageId, :fromAddress, :fromName, :subject, :receivedAt, :bodyText, :fetchedAt)
+			ON CONFLICT (user_id, message_id) DO NOTHING""", nativeQuery = true)
+	int insertRow(@Param("userId") long userId, @Param("messageId") String messageId,
+			@Param("fromAddress") String fromAddress, @Param("fromName") String fromName,
+			@Param("subject") String subject, @Param("receivedAt") Timestamp receivedAt,
+			@Param("bodyText") String bodyText, @Param("fetchedAt") Timestamp fetchedAt);
+
+}

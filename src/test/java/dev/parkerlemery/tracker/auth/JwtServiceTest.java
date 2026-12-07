@@ -55,7 +55,7 @@ class JwtServiceTest {
 		SecretKey key = JwtService.signingKey(SECRET_32);
 		AppProperties props = new AppProperties("America/New_York", new AppProperties.Registration(true),
 				new AppProperties.Jwt(SECRET_32, Duration.ofHours(2)), new AppProperties.Jobs("t"),
-				new AppProperties.Demo(false, "demo@example.com", null));
+				new AppProperties.Demo(false, "demo@example.com", null), null, null);
 		JwtService service = new JwtService(NimbusJwtEncoder.withSecretKey(key).build(), props,
 				Clock.fixed(now, ZoneOffset.UTC));
 

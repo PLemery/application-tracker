@@ -25,3 +25,14 @@ services:
         value: "true"
       - key: APP_REGISTRATION_ENABLED
         value: "false"
+      # Gmail ingestion (M2). Off until APP_MAIL_ENABLED is set to "true".
+      - key: APP_MAIL_ENABLED
+        value: "false"
+      - key: APP_OWNER_EMAIL
+        sync: false
+      - key: APP_MAIL_USERNAME
+        sync: false
+      - key: APP_MAIL_PASSWORD
+        sync: false
+      - key: APP_MAIL_SINCE
+        sync: false

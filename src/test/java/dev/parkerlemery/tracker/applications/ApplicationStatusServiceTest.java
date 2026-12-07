@@ -11,6 +11,7 @@ import static dev.parkerlemery.tracker.applications.ChangedBy.MANUAL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -161,8 +162,15 @@ class ApplicationStatusServiceTest {
 		TestUser u = testUsers.create();
 		long app = create(u, APPLIED, now().minus(Duration.ofDays(3)));
 		Instant t = now().minus(Duration.ofHours(5));
+		// A real row: status_history.inbound_email_id is a foreign key to inbound_emails (V3).
+		long emailId = jdbc.sql("""
+				INSERT INTO inbound_emails (user_id, message_id, from_address, received_at, fetched_at)
+				VALUES (?, '<oa@mail>', 'jobs@acme.example', ?, ?) RETURNING id""")
+			.params(u.id(), Timestamp.from(t), Timestamp.from(t))
+			.query(Long.class)
+			.single();
 
-		Optional<StatusChangeView> view = status.applyAutomated(u.id(), app, OA, EMAIL, t, 42L);
+		Optional<StatusChangeView> view = status.applyAutomated(u.id(), app, OA, EMAIL, t, emailId);
 
 		assertThat(view).isPresent();
 		assertThat(view.get().changedBy()).isEqualTo(EMAIL);
@@ -171,7 +179,7 @@ class ApplicationStatusServiceTest {
 		assertThat(status.history(u.id(), app).getLast()).isEqualTo(view.get());
 		assertThat(jdbc.sql("SELECT inbound_email_id FROM status_history WHERE id = ?").param(view.get().id())
 			.query(Long.class)
-			.single()).isEqualTo(42L);
+			.single()).isEqualTo(emailId);
 		ApplicationDetails details = applications.get(u.id(), app);
 		assertThat(details.status()).isEqualTo(OA);
 		assertThat(details.lastStatusChangeAt()).isEqualTo(t);

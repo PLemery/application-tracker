@@ -47,3 +47,18 @@ app:
     enabled: ${APP_DEMO_ENABLED:false}
     email: demo@example.com
     password: ${APP_DEMO_PASSWORD:}
+  # The one account that ingested job emails attach to. Must not be the demo account.
+  owner-email: ${APP_OWNER_EMAIL:}
+  # Gmail over IMAP, read-only. Off unless APP_MAIL_ENABLED=true; then username, password (a Gmail
+  # app password) and owner-email are required.
+  mail:
+    enabled: ${APP_MAIL_ENABLED:false}
+    host: imap.gmail.com
+    port: 993
+    ssl: true
+    username: ${APP_MAIL_USERNAME:}
+    password: ${APP_MAIL_PASSWORD:}
+    folder: job-apps
+    since: ${APP_MAIL_SINCE:2026-06-01}
+    fetch-batch: 50
+    process-batch: 100

@@ -91,4 +91,22 @@ class ProdProfileStartupTest {
 			.hasMessage("app.jobs.token must be set in production (set APP_JOBS_TOKEN)");
 	}
 
+	@Test
+	void prodWithMailEnabledAndNoPasswordFailsStartup() {
+		assertThatThrownBy(() -> startProd(JWT_SECRET, JOBS_TOKEN, "APP_MAIL_ENABLED=true",
+				"APP_MAIL_USERNAME=me@gmail.com", "APP_OWNER_EMAIL=me@gmail.com")
+			.close()).isInstanceOf(IllegalStateException.class)
+			.hasMessage("app.mail.password must be set in production (set APP_MAIL_PASSWORD)");
+	}
+
+	@Test
+	void prodMailIsOffByDefault() {
+		try (ConfigurableApplicationContext ctx = startProd(JWT_SECRET, JOBS_TOKEN)) {
+			AppProperties.Mail mail = ctx.getBean(AppProperties.class).mail();
+			assertThat(mail.enabled()).isFalse();
+			assertThat(mail.host()).isEqualTo("imap.gmail.com");
+			assertThat(mail.folder()).isEqualTo("job-apps");
+		}
+	}
+
 }

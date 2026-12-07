@@ -30,6 +30,11 @@ class ProductionChecks implements BeanFactoryPostProcessor, EnvironmentAware {
 	public void postProcessBeanFactory(ConfigurableListableBeanFactory beanFactory) {
 		requireSecret("app.jwt.secret", "APP_JWT_SECRET");
 		requireSecret("app.jobs.token", "APP_JOBS_TOKEN");
+		if (Boolean.parseBoolean(environment.getProperty("app.mail.enabled", "false").strip())) {
+			requireSecret("app.mail.username", "APP_MAIL_USERNAME");
+			requireSecret("app.mail.password", "APP_MAIL_PASSWORD");
+			requireSecret("app.owner-email", "APP_OWNER_EMAIL");
+		}
 	}
 
 	private void requireSecret(String key, String variable) {
