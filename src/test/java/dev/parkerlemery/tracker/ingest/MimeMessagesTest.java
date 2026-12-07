@@ -177,6 +177,84 @@ class MimeMessagesTest {
 	}
 
 	@Test
+	void malformedDispositionOnOnePartSkipsOnlyThatPart() {
+		EmailMessage m = parse("""
+				From: Acme Recruiting <jobs@acme.example>
+				Subject: Interview invitation
+				Date: Sat, 05 Dec 2026 09:30:00 +0000
+				Message-ID: <bad-disp@acme.example>
+				MIME-Version: 1.0
+				Content-Type: multipart/mixed; boundary="m"
+
+				--m
+				Content-Type: application/pdf
+				Content-Disposition: attachment; filename="unterminated
+
+				%PDF-1.4
+				--m
+				Content-Type: text/plain; charset=UTF-8
+
+				Please pick a time.
+				--m--
+				""");
+
+		assertThat(m.subject()).isEqualTo("Interview invitation");
+		assertThat(m.fromAddress()).isEqualTo("jobs@acme.example");
+		assertThat(m.bodyText()).isEqualTo("Please pick a time.");
+	}
+
+	@Test
+	void undecodableTextPartFallsBackWithoutLosingHeaders() {
+		EmailMessage m = parse("""
+				From: Acme Recruiting <jobs@acme.example>
+				Subject: Offer details
+				Date: Sat, 05 Dec 2026 09:30:00 +0000
+				Message-ID: <bad-b64@acme.example>
+				MIME-Version: 1.0
+				Content-Type: multipart/alternative; boundary="a"
+
+				--a
+				Content-Type: text/plain; charset=UTF-8
+				Content-Transfer-Encoding: base64
+
+				QQ
+				--a
+				Content-Type: text/html; charset=UTF-8
+
+				<p>Offer attached</p>
+				--a--
+				""");
+
+		assertThat(m.subject()).isEqualTo("Offer details");
+		assertThat(m.fromAddress()).isEqualTo("jobs@acme.example");
+		assertThat(m.bodyText()).isEqualTo("Offer attached");
+	}
+
+	@Test
+	void blankPlainPartFallsThroughToHtml() {
+		EmailMessage m = parse("""
+				From: jobs@acme.example
+				Subject: Blank plain
+				Date: Sat, 05 Dec 2026 09:30:00 +0000
+				Message-ID: <blank-plain@acme.example>
+				MIME-Version: 1.0
+				Content-Type: multipart/alternative; boundary="a"
+
+				--a
+				Content-Type: text/plain; charset=UTF-8
+
+				\s\s
+				--a
+				Content-Type: text/html; charset=UTF-8
+
+				<p>The real message</p>
+				--a--
+				""");
+
+		assertThat(m.bodyText()).isEqualTo("The real message");
+	}
+
+	@Test
 	void ignoresTextAttachmentsAndUsesHtmlBody() {
 		EmailMessage m = parse("""
 				From: jobs@acme.example

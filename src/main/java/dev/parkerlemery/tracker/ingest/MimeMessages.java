@@ -42,6 +42,8 @@ final class MimeMessages {
 
 	private static final Pattern BLANK_RUNS = Pattern.compile("\n{3,}");
 
+	private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+
 	private static final Pattern HORIZONTAL_SPACE = Pattern.compile("[ \\t\\u00A0\\u2007\\u202F]+");
 
 	private MimeMessages() {
@@ -72,7 +74,7 @@ final class MimeMessages {
 			return new EmailMessage(messageId(message), fromAddress, fromName, subject, sentAt(message, now),
 					body(message));
 		}
-		catch (MessagingException | IOException ex) {
+		catch (MessagingException ex) {
 			throw new IllegalArgumentException("Unreadable email", ex);
 		}
 	}
@@ -117,7 +119,11 @@ final class MimeMessages {
 		return sent.isAfter(now) ? now : sent;
 	}
 
-	private static String body(MimeMessage message) throws MessagingException, IOException {
+	/**
+	 * The text body, or {@code ""} if none can be read. A broken part never makes the whole email
+	 * unreadable: the headers alone are enough to classify it.
+	 */
+	private static String body(MimeMessage message) {
 		Bodies found = new Bodies();
 		walk(message, 0, found);
 		String text = found.plain != null ? normalizePlain(found.plain)
@@ -125,31 +131,47 @@ final class MimeMessages {
 		return cap(text);
 	}
 
-	/** Records the first text/plain and first text/html part, depth first, skipping attachments. */
-	private static void walk(Part part, int depth, Bodies found) throws MessagingException, IOException {
+	/**
+	 * Records the first non-blank text/plain and text/html part, depth first, skipping attachments.
+	 * A part that cannot be parsed or decoded (malformed headers, bad base64, ...) is skipped along
+	 * with its children; its siblings are still visited.
+	 */
+	private static void walk(Part part, int depth, Bodies found) {
 		if (depth > MAX_DEPTH || found.plain != null) {
 			return;
 		}
-		if (depth > 0 && isAttachment(part)) {
-			return;
-		}
-		if (part.isMimeType("multipart/*")) {
-			if (part.getContent() instanceof Multipart mp) {
-				for (int i = 0; i < mp.getCount(); i++) {
-					walk(mp.getBodyPart(i), depth + 1, found);
+		try {
+			if (depth > 0 && isAttachment(part)) {
+				return;
+			}
+			if (part.isMimeType("multipart/*")) {
+				if (part.getContent() instanceof Multipart mp) {
+					int count = mp.getCount();
+					for (int i = 0; i < count; i++) {
+						walk(mp.getBodyPart(i), depth + 1, found);
+					}
+				}
+			}
+			else if (part.isMimeType("message/rfc822")) {
+				if (part.getContent() instanceof Part nested) {
+					walk(nested, depth + 1, found);
+				}
+			}
+			else if (part.isMimeType("text/plain")) {
+				String text = text(part);
+				if (!text.isBlank()) {
+					found.plain = text;
+				}
+			}
+			else if (part.isMimeType("text/html") && found.html == null) {
+				String html = text(part);
+				if (!html.isBlank()) {
+					found.html = html;
 				}
 			}
 		}
-		else if (part.isMimeType("message/rfc822")) {
-			if (part.getContent() instanceof Part nested) {
-				walk(nested, depth + 1, found);
-			}
-		}
-		else if (part.isMimeType("text/plain")) {
-			found.plain = text(part);
-		}
-		else if (part.isMimeType("text/html") && found.html == null) {
-			found.html = text(part);
+		catch (MessagingException | IOException | RuntimeException ex) {
+			// untrusted, possibly malformed input: skip this part
 		}
 	}
 
@@ -189,7 +211,7 @@ final class MimeMessages {
 			@Override
 			public void head(Node node, int depth) {
 				if (node instanceof TextNode t) {
-					String s = t.getWholeText().replaceAll("\\s+", " ");
+					String s = WHITESPACE.matcher(t.getWholeText()).replaceAll(" ");
 					if (!s.isBlank() || !endsLine(out)) {
 						out.append(s);
 					}
