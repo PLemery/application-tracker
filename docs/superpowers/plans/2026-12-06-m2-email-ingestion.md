@@ -16,7 +16,7 @@
 - **Branch:** all M2 work on `m2-email-ingestion`; one PR into `main` at the end (Task 11). Add `'m2-*'` to the push branches in `.github/workflows/ci.yml` in Task 1.
 - **New package:** `dev.parkerlemery.tracker.ingest` (flat, like `applications`).
 - **Gmail, read-only:** open the folder with `Folder.READ_ONLY`; never set flags, move, or delete mail. Only the configured folder (default `job-apps`) is read.
-- **Store only** message id, sender address and display name, subject, `Date`, and the **text** body (HTML converted to text, capped at **20,000** chars). No attachments, no raw HTML, no headers beyond those.
+- **Store only** message id, sender address and display name, subject, `Date`, a **bulk-mail flag** (Task 2b), and the **text** body (HTML converted to text, capped at **20,000** chars). No attachments, no raw HTML, no headers beyond those.
 - **Email content is untrusted input.** Anyone can send Parker mail that the filter labels. Render it only with `th:text`; never follow links in it; never fetch anything it references.
 - **Single owner:** ingested emails attach only to the user whose email equals `app.owner-email`. The demo account never gets mail features (startup fails if `app.owner-email` equals `app.demo.email`).
 - **Confidence threshold `0.9`** (spec): a status change or application creation happens automatically only when the classification (and, for creation, the extraction) is ≥ 0.9 and the transition is allowed. Everything else goes to `PENDING_REVIEW`.
@@ -174,6 +174,28 @@ CREATE TABLE mail_sync_state (
 
 ---
 
+### Task 2b: Bulk-mail flag (added at Parker's request; runs after Task 4)
+
+Job alerts and newsletters are sent as bulk mail. The flag is one more signal that an email is a posting rather than an update about Parker's own application (Task 5 uses it).
+
+**Files:**
+- Create: `src/main/resources/db/migration/V4__inbound_email_bulk.sql`
+- Modify: `ingest/EmailMessage.java`, `ingest/MimeMessages.java`, `ingest/InboundEmail.java`, `ingest/InboundEmailRepository.java`
+- Test: `ingest/MimeMessagesTest.java`, `ingest/InboundEmailRepositoryTest.java` (extend both)
+
+**Interfaces:**
+- Produces: `EmailMessage` gains a trailing `boolean bulk` component, plus a 6-argument constructor that defaults `bulk` to false, so existing call sites and tests compile unchanged.
+- Produces: `MimeMessages.parse` sets `bulk = true` when any of these headers is present: `List-Unsubscribe`, `List-Id`, or `Precedence` with the value `bulk`, `list` or `junk` (case-insensitive).
+- Produces: `inbound_emails.is_bulk boolean NOT NULL DEFAULT false` (V4), mapped on `InboundEmail` as `isBulk()`, and written by `insertIfAbsent`.
+
+- [ ] **Step 1: Write failing tests:** `listUnsubscribeMarksBulk`, `listIdMarksBulk`, `precedenceBulkMarksBulk`, `precedenceFirstClassIsNotBulk`, `noListHeadersIsNotBulk`; `InboundEmailRepositoryTest.insertIfAbsentStoresBulkFlag`.
+- [ ] **Step 2: Run, expect FAIL.**
+- [ ] **Step 3: Implement** (V4 migration, record component, parser, entity, insert).
+- [ ] **Step 4: Run `./gradlew build`, expect PASS.**
+- [ ] **Step 5: Commit** `feat: flag bulk-mail emails from list headers`.
+
+---
+
 ### Task 3: IMAP source with a resumable cursor
 
 **Files:**
@@ -285,6 +307,11 @@ Initial rules (ids are stored in `inbound_emails.rule`; exact regexes are the im
 | `oa-platform` | OA | 0.95 | `hackerrank`, `codesignal`, `codility`, `hirevue`, "online assessment", "coding (challenge\|assessment)", "take-home" |
 | `applied-confirm` | APPLIED | 0.95 | "thank(s\| you) for (applying\|your application\|your interest)", "(we('ve\| have)\|has been) received your application", "your application (was\|has been) (sent\|submitted\|received)" |
 | `ignore-linkedin` | IGNORE | 0.95 | "your application was viewed", "jobs you may be interested in", "new jobs (for you\|matching)", "job alert" |
+| `ignore-job-posting` | IGNORE | 0.92 | postings and invitations to apply, not confirmations: "(new\|recommended\|similar) (jobs?\|positions?\|roles?\|openings?)", "(is\|are) hiring", "(position\|role\|job) (is\|are) (now )?(available\|open)", "apply now", "you may be a (good\|great) fit", "based on your (profile\|preferences\|saved search)", "unsubscribe from (these\|job) alerts" |
+
+**Bulk rule (Task 2b's flag):** if `email.bulk()` is true and no non-IGNORE rule fired at ≥ 0.9, and the text contains any of "apply", "jobs", "positions", "openings", "hiring", the result is `(IGNORE, 0.90, "ignore-bulk-posting")`. Bulk alone never changes a confident status: a bulk-sent Greenhouse confirmation or rejection keeps its status.
+
+**Postings and alerts must never become applications.** An email only counts as APPLIED when it *confirms* an application ("thank you for applying", "we received your application"). Postings that say "apply now" or "a new position is available" are IGNORE when they match the rule above, or UNKNOWN (so they go to review) when they don't. They are never APPLIED. Because APPLIED ranks above IGNORE, the `ignore-job-posting` phrases must not appear in the `applied-confirm` patterns. When Parker then applies, the separate confirmation email creates the application.
 
 Each phrase that also occurs in confirmation boilerplate must not fire there. "if … we'll reach out to schedule an interview" must not trigger `interview-invite`, and "unfortunately we can't respond to every applicant" must not trigger `reject-weak`. Exclude conditional and generic forms ("if", "may", "every applicant").
 
@@ -309,6 +336,11 @@ Fixture corpus (each `.eml` has `From`, `Subject`, `Date`, `Message-ID` and a re
 | `linkedin-application-viewed.eml` | IGNORE | — |
 | `linkedin-job-alert.eml` | IGNORE | — |
 | `newsletter-mentions-interview-tips.eml` | UNKNOWN | — |
+| `company-new-position-alert.eml` (from `careers@lumora.com`: "A new position is available: Backend Engineer. Apply now") | IGNORE | — |
+| `linkedin-company-is-hiring.eml` ("Brightpath Labs is hiring: Software Engineer. You may be a great fit") | IGNORE | — |
+| `indeed-recommended-jobs.eml` ("Recommended jobs based on your profile … apply now") | IGNORE | — |
+| `bulk-careers-digest.eml` (`List-Unsubscribe` header; "This week at Quillstack: we're hiring across teams", none of the posting phrases above) | IGNORE via `ignore-bulk-posting` | — |
+| `bulk-greenhouse-rejection.eml` (`List-Unsubscribe` header and a strong rejection phrase) | REJECTED (bulk doesn't override) | — |
 | `recruiter-direct-confirmation.eml` (from `jane.doe@fernway.com`, no ATS: "Thanks for applying for the Java Developer role") | APPLIED, `JobEvidence` ≥ 2 | Fernway / Java Developer |
 | `apartment-application-received.eml` (property-management sender: "We've received your application for Unit 4B at Parkview Residences") | any status; `JobEvidence` < 2 | — |
 
@@ -359,6 +391,7 @@ Always store `detected_status`, `confidence`, `rule`, `extracted_company`, `extr
   - `secondRoleAtSameCompanyCreatesSecondApplication`.
   - `nonJobApplicationReceivedGoesToReviewNotCreated` (the apartment fixture: no application created, PENDING_REVIEW, note "May not be about a job").
   - `recruiterFromCompanyAddressCreatesApplication` (the recruiter-direct fixture).
+  - `jobPostingAlertNeverCreatesOrMovesAnApplication`: the `company-new-position-alert` fixture is IGNORED, and no application is created or changed. The case where Lumora is already tracked as SAVED is covered too, and it must stay SAVED.
   - `processingANonReceivedEmailDoesNothing` (call `process` twice → one history row).
   - `otherUsersApplicationsAreNeverCandidates`.
   - `JobApplicationServiceTest.createFromEmailRecordsEmailSource`.
@@ -484,6 +517,56 @@ Plus a Dismiss button. The empty review tab says "Nothing to review. New emails 
 - [ ] **Step 3: Implement**, reusing the M1 layout fragments, flash, date formatting and htmx redirect helpers.
 - [ ] **Step 4: Run, expect PASS.** Then start the app (`./gradlew bootRun`), insert a few rows by hand or with the demo seed from Task 10, and look at `/inbox` in a browser at desktop and phone widths.
 - [ ] **Step 5: Commit** `feat: inbox review pages and email links on applications`.
+
+---
+
+### Task 9b: Learn from Parker's clicks: sender rules (added at Parker's request)
+
+When Parker dismisses or accepts an inbox item, they can tell the app to remember that sender, so the same kind of email is handled automatically next time.
+
+**Files:**
+- Create: `src/main/resources/db/migration/V5__sender_rules.sql`, `ingest/SenderRule.java`, `ingest/SenderRuleAction.java`, `ingest/SenderRuleRepository.java`, `ingest/SenderRuleView.java`
+- Modify: `ingest/EmailProcessor.java`, `ingest/JobEvidence.java` (or the processor's call to it), `ingest/InboxService.java`, `ingest/AcceptCommand.java`, `ingest/InboxApiController.java`, `ingest/InboxPageController.java`, `templates/inbox/list.html`, `templates/inbox/item.html`
+- Test: `ingest/SenderRulesTest.java` (`@IntegrationTest`), plus additions to `EmailProcessorTest`, `InboxApiTest` and `InboxPageTest`
+
+**Interfaces:**
+- Produces: the V5 schema:
+  ```sql
+  CREATE TABLE sender_rules (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    from_address text NOT NULL,           -- lowercased
+    from_name text NOT NULL DEFAULT '',   -- '' when the email had none
+    action text NOT NULL CHECK (action IN ('IGNORE','TRUST')),
+    created_at timestamptz NOT NULL,
+    CONSTRAINT sender_rules_user_sender_uq UNIQUE (user_id, from_address, from_name)
+  );
+  ```
+  A rule matches on **address and display name together**. A shared ATS address (`no-reply@us.greenhouse-mail.io`) sends mail for every company and is told apart by its display name ("Lumora Hiring Team"). Saving a rule for a sender that already has one replaces its action.
+- Produces: `enum SenderRuleAction { IGNORE, TRUST }`; `SenderRuleRepository.find(long userId, String fromAddress, String fromName) → Optional<SenderRule>`; `record SenderRuleView(long id, String fromAddress, String fromName, SenderRuleAction action, Instant createdAt)`.
+- Produces: the effect in `EmailProcessor`, checked right after classification:
+  - **IGNORE:** applies only when the classification is IGNORE or UNKNOWN, or below 0.9. Then the state is IGNORED with the note "Ignored: you asked to ignore this sender". **It never overrides a confident status**, so a rejection from an ignored sender is still applied or queued as usual.
+  - **TRUST:** the sender counts as a strong job signal (+2 to `JobEvidence`), as if it were an ATS. It never lowers the 0.9 confidence threshold.
+- Produces: `InboxService.dismiss(long userId, long id, boolean ignoreSender)` and `AcceptCommand` with a trailing `boolean trustSender` field (an extra constructor keeps the old 4-argument shape). Also `List<SenderRuleView> senderRules(long userId)` and `void deleteSenderRule(long userId, long ruleId)` (404 when the rule isn't the user's).
+- Produces: API `GET /api/v1/inbox/sender-rules` and `DELETE /api/v1/inbox/sender-rules/{id}`. The dismiss endpoint accepts `?ignoreSender=true`; the accept body accepts `trustSender`.
+- Produces: UI changes.
+  - The Dismiss form gets the checkbox "Always ignore emails from {name} <{address}>".
+  - The Accept forms get "Trust {name} <{address}> as a job sender".
+  - The Handled tab gets a "Sender rules" section listing the rules, each with a Remove button (CSRF; htmx removes the row).
+
+- [ ] **Step 1: Write failing tests:**
+  - `ignoredSenderAlertIsIgnoredNotQueued` (an UNKNOWN email from an ignored sender → IGNORED).
+  - `ignoredSenderNeverOverridesConfidentStatus` (a strong rejection from an ignored sender still moves the application to REJECTED).
+  - `sharedAtsAddressIsDistinguishedByDisplayName` (ignoring "Lumora Hiring Team" leaves "Fernway Hiring Team" on the same address unaffected).
+  - `trustedSenderLetsRecruiterConfirmationCreateApplication` (a confirmation that scores 1 on its own text creates the application once its sender is trusted).
+  - `dismissWithIgnoreSenderCreatesRule`, `acceptWithTrustSenderCreatesRule`, `savingRuleTwiceReplacesAction`.
+  - `otherUsersRuleIs404AndNeverApplies`.
+  - `senderRuleNameWithMarkupIsEscaped`.
+  - `removeRuleFromHandledTab`.
+- [ ] **Step 2: Run, expect FAIL.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run `./gradlew build`, expect PASS.**
+- [ ] **Step 5: Commit** `feat: remember senders to ignore or trust from inbox decisions`.
 
 ---
 
