@@ -1,0 +1,253 @@
+package dev.parkerlemery.tracker.ingest;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Properties;
+
+import org.junit.jupiter.api.Test;
+
+import jakarta.mail.Session;
+import jakarta.mail.internet.MimeMessage;
+
+/** {@link MimeMessages}: turning a raw email into the stored {@link EmailMessage}. */
+class MimeMessagesTest {
+
+	private static final Instant NOW = Instant.parse("2026-12-06T12:00:00Z");
+
+	@Test
+	void prefersPlainTextPart() {
+		EmailMessage m = parse("""
+				From: Acme Recruiting <Jobs@Acme.example>
+				Subject: Thanks for applying
+				Date: Sat, 05 Dec 2026 09:30:00 +0000
+				Message-ID: <alt-1@acme.example>
+				MIME-Version: 1.0
+				Content-Type: multipart/alternative; boundary="b1"
+
+				--b1
+				Content-Type: text/plain; charset=UTF-8
+
+				Plain version.
+				--b1
+				Content-Type: text/html; charset=UTF-8
+
+				<p>HTML version.</p>
+				--b1--
+				""");
+
+		assertThat(m.bodyText()).isEqualTo("Plain version.");
+		assertThat(m.messageId()).isEqualTo("<alt-1@acme.example>");
+		assertThat(m.fromAddress()).isEqualTo("jobs@acme.example");
+		assertThat(m.fromName()).isEqualTo("Acme Recruiting");
+		assertThat(m.subject()).isEqualTo("Thanks for applying");
+		assertThat(m.sentAt()).isEqualTo(Instant.parse("2026-12-05T09:30:00Z"));
+	}
+
+	@Test
+	void convertsHtmlOnlyBodyToTextKeepingLineBreaks() {
+		EmailMessage m = parse("""
+				From: jobs@acme.example
+				Subject: Update
+				Date: Sat, 05 Dec 2026 09:30:00 +0000
+				Message-ID: <html-1@acme.example>
+				MIME-Version: 1.0
+				Content-Type: text/html; charset=UTF-8
+
+				<html><head><style>p { color: red; }</style><script>track()</script></head>
+				<body><p>Hi</p><p>Thanks for applying</p>
+				<div>Line   one<br>Line two<br><br><br><br>After gap</div><table><tr><td>Cell</td></tr></table></body></html>
+				""");
+
+		assertThat(m.bodyText()).isEqualTo("Hi\nThanks for applying\nLine one\nLine two\n\nAfter gap\nCell");
+		assertThat(m.bodyText()).doesNotContain("track", "color", "<");
+		assertThat(m.fromName()).isNull();
+	}
+
+	@Test
+	void missingMessageIdGetsStableSyntheticId() {
+		String eml = """
+				From: Acme <jobs@acme.example>
+				Subject: No id here
+				Date: Sat, 05 Dec 2026 09:30:00 +0000
+				Content-Type: text/plain
+
+				Body.
+				""";
+
+		EmailMessage first = parse(eml);
+		EmailMessage second = parse(eml);
+		EmailMessage otherSubject = parse(eml.replace("No id here", "Different"));
+
+		assertThat(first.messageId()).startsWith("<synthetic-").endsWith(">");
+		assertThat(second.messageId()).isEqualTo(first.messageId());
+		assertThat(otherSubject.messageId()).isNotEqualTo(first.messageId());
+	}
+
+	@Test
+	void usesDateHeaderThenFallsBackToNow() {
+		EmailMessage dated = parse("""
+				From: jobs@acme.example
+				Subject: Dated
+				Date: Fri, 04 Dec 2026 08:00:00 -0500
+				Message-ID: <dated@acme.example>
+				Content-Type: text/plain
+
+				x
+				""");
+		EmailMessage undated = parse("""
+				From: jobs@acme.example
+				Subject: Undated
+				Message-ID: <undated@acme.example>
+				Content-Type: text/plain
+
+				x
+				""");
+
+		assertThat(dated.sentAt()).isEqualTo(Instant.parse("2026-12-04T13:00:00Z"));
+		assertThat(undated.sentAt()).isEqualTo(NOW);
+	}
+
+	@Test
+	void futureDateIsClampedToNow() {
+		EmailMessage m = parse("""
+				From: jobs@acme.example
+				Subject: From the future
+				Date: Mon, 07 Dec 2026 12:00:00 +0000
+				Message-ID: <future@acme.example>
+				Content-Type: text/plain
+
+				x
+				""");
+
+		assertThat(m.sentAt()).isEqualTo(NOW);
+	}
+
+	@Test
+	void capsBodyAt20000Chars() {
+		String longBody = "a".repeat(MimeMessages.MAX_BODY_CHARS + 500);
+		EmailMessage m = parse("""
+				From: jobs@acme.example
+				Subject: Long
+				Date: Sat, 05 Dec 2026 09:30:00 +0000
+				Message-ID: <long@acme.example>
+				Content-Type: text/plain
+
+				""" + longBody + "\n");
+
+		assertThat(MimeMessages.MAX_BODY_CHARS).isEqualTo(20_000);
+		assertThat(m.bodyText()).hasSize(20_000);
+	}
+
+	@Test
+	void decodesEncodedWordSubjectAndLatin1Body() throws IOException {
+		EmailMessage m = parseResource("parse-latin1.eml");
+
+		assertThat(m.subject()).isEqualTo("Thanks for applying 🎉");
+		assertThat(m.bodyText()).isEqualTo("Your résumé was received.");
+		assertThat(m.fromName()).isEqualTo("Renée at Brightwater");
+		assertThat(m.fromAddress()).isEqualTo("recruiting@brightwater.example");
+	}
+
+	@Test
+	void keepsMarkupAsLiteralTextInSubject() {
+		EmailMessage m = parse("""
+				From: jobs@acme.example
+				Subject: <script>alert(1)</script>
+				Date: Sat, 05 Dec 2026 09:30:00 +0000
+				Message-ID: <xss@acme.example>
+				Content-Type: text/plain
+
+				x
+				""");
+
+		assertThat(m.subject()).isEqualTo("<script>alert(1)</script>");
+	}
+
+	@Test
+	void ignoresAttachments() throws IOException {
+		EmailMessage m = parseResource("parse-attachment.eml");
+
+		assertThat(m.bodyText()).isEqualTo("See the attached offer letter.");
+		assertThat(m.bodyText()).doesNotContain("PDF");
+	}
+
+	@Test
+	void ignoresTextAttachmentsAndUsesHtmlBody() {
+		EmailMessage m = parse("""
+				From: jobs@acme.example
+				Subject: Notes attached
+				Date: Sat, 05 Dec 2026 09:30:00 +0000
+				Message-ID: <txt-attach@acme.example>
+				MIME-Version: 1.0
+				Content-Type: multipart/mixed; boundary="m"
+
+				--m
+				Content-Type: text/plain; name="notes.txt"
+				Content-Disposition: attachment; filename="notes.txt"
+
+				attached notes
+				--m
+				Content-Type: text/html; charset=UTF-8
+
+				<p>Real body</p>
+				--m--
+				""");
+
+		assertThat(m.bodyText()).isEqualTo("Real body");
+	}
+
+	@Test
+	void missingHeadersGetSafeDefaults() {
+		EmailMessage m = parse("""
+				Message-ID: <bare@acme.example>
+				Content-Type: text/plain
+
+				""");
+
+		assertThat(m.fromAddress()).isEqualTo("unknown");
+		assertThat(m.fromName()).isNull();
+		assertThat(m.subject()).isEmpty();
+		assertThat(m.bodyText()).isEmpty();
+		assertThat(m.sentAt()).isEqualTo(NOW);
+	}
+
+	@Test
+	void parsesAJakartaMimeMessage() throws Exception {
+		MimeMessage message = new MimeMessage(Session.getInstance(new Properties()),
+				new ByteArrayInputStream(crlf("""
+						From: jobs@acme.example
+						Subject: Direct
+						Date: Sat, 05 Dec 2026 09:30:00 +0000
+						Message-ID: <direct@acme.example>
+						Content-Type: text/plain
+
+						Hello.
+						""")));
+
+		EmailMessage m = MimeMessages.parse(message, NOW);
+
+		assertThat(m.messageId()).isEqualTo("<direct@acme.example>");
+		assertThat(m.bodyText()).isEqualTo("Hello.");
+	}
+
+	private static EmailMessage parse(String eml) {
+		return MimeMessages.parse(new ByteArrayInputStream(crlf(eml)), NOW);
+	}
+
+	private static EmailMessage parseResource(String name) throws IOException {
+		try (InputStream in = MimeMessagesTest.class.getResourceAsStream("/emails/" + name)) {
+			assertThat(in).as(name).isNotNull();
+			return MimeMessages.parse(in, NOW);
+		}
+	}
+
+	private static byte[] crlf(String eml) {
+		return eml.replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8);
+	}
+
+}

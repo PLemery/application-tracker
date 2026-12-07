@@ -1,0 +1,266 @@
+package dev.parkerlemery.tracker.ingest;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UnsupportedEncodingException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.util.Date;
+import java.util.HexFormat;
+import java.util.Locale;
+import java.util.Properties;
+import java.util.regex.Pattern;
+
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
+import org.jsoup.nodes.Node;
+import org.jsoup.nodes.TextNode;
+import org.jsoup.select.NodeVisitor;
+
+import jakarta.mail.Address;
+import jakarta.mail.MessagingException;
+import jakarta.mail.Multipart;
+import jakarta.mail.Part;
+import jakarta.mail.Session;
+import jakarta.mail.internet.InternetAddress;
+import jakarta.mail.internet.MimeMessage;
+
+/**
+ * Reduces a MIME message to the {@link EmailMessage} that is stored: message id, sender, subject,
+ * {@code Date} and a text body. Attachments, raw HTML and other headers are dropped. The content is
+ * untrusted, so nothing it references is fetched and HTML is only ever turned into plain text.
+ */
+final class MimeMessages {
+
+	static final int MAX_BODY_CHARS = 20_000;
+
+	/** Guards against maliciously deep multipart nesting. */
+	private static final int MAX_DEPTH = 20;
+
+	private static final Pattern BLANK_RUNS = Pattern.compile("\n{3,}");
+
+	private static final Pattern HORIZONTAL_SPACE = Pattern.compile("[ \\t\\u00A0\\u2007\\u202F]+");
+
+	private MimeMessages() {
+	}
+
+	/** Parses a raw RFC 822 message (an {@code .eml}). */
+	static EmailMessage parse(InputStream eml, Instant now) {
+		try {
+			return parse(new MimeMessage(Session.getInstance(new Properties()), eml), now);
+		}
+		catch (MessagingException ex) {
+			throw new IllegalArgumentException("Unreadable email", ex);
+		}
+	}
+
+	/**
+	 * Parses a message. {@code fromAddress} is lowercased ({@code "unknown"} if there is no usable
+	 * {@code From}), {@code subject} and {@code bodyText} are never null, and {@code sentAt} is the
+	 * {@code Date} header, or {@code now} if it is missing or in the future.
+	 */
+	static EmailMessage parse(MimeMessage message, Instant now) {
+		try {
+			InternetAddress from = firstFrom(message);
+			String fromAddress = from == null || isBlank(from.getAddress()) ? "unknown"
+					: clean(from.getAddress()).strip().toLowerCase(Locale.ROOT);
+			String fromName = from == null || isBlank(from.getPersonal()) ? null : clean(from.getPersonal()).strip();
+			String subject = message.getSubject() == null ? "" : clean(message.getSubject()).strip();
+			return new EmailMessage(messageId(message), fromAddress, fromName, subject, sentAt(message, now),
+					body(message));
+		}
+		catch (MessagingException | IOException ex) {
+			throw new IllegalArgumentException("Unreadable email", ex);
+		}
+	}
+
+	private static InternetAddress firstFrom(MimeMessage message) {
+		try {
+			Address[] from = message.getFrom();
+			if (from != null) {
+				for (Address a : from) {
+					if (a instanceof InternetAddress ia) {
+						return ia;
+					}
+				}
+			}
+		}
+		catch (MessagingException ex) {
+			// a malformed From header is treated as missing
+		}
+		return null;
+	}
+
+	private static String messageId(MimeMessage message) throws MessagingException {
+		String id = message.getMessageID();
+		if (!isBlank(id)) {
+			return clean(id).strip();
+		}
+		String key = String.join("\n", raw(message, "From"), raw(message, "Date"), raw(message, "Subject"));
+		return "<synthetic-" + sha256(key) + ">";
+	}
+
+	private static String raw(MimeMessage message, String header) throws MessagingException {
+		String value = message.getHeader(header, ",");
+		return value == null ? "" : value;
+	}
+
+	private static Instant sentAt(MimeMessage message, Instant now) throws MessagingException {
+		Date date = message.getSentDate();
+		if (date == null) {
+			return now;
+		}
+		Instant sent = date.toInstant();
+		return sent.isAfter(now) ? now : sent;
+	}
+
+	private static String body(MimeMessage message) throws MessagingException, IOException {
+		Bodies found = new Bodies();
+		walk(message, 0, found);
+		String text = found.plain != null ? normalizePlain(found.plain)
+				: found.html != null ? htmlToText(found.html) : "";
+		return cap(text);
+	}
+
+	/** Records the first text/plain and first text/html part, depth first, skipping attachments. */
+	private static void walk(Part part, int depth, Bodies found) throws MessagingException, IOException {
+		if (depth > MAX_DEPTH || found.plain != null) {
+			return;
+		}
+		if (depth > 0 && isAttachment(part)) {
+			return;
+		}
+		if (part.isMimeType("multipart/*")) {
+			if (part.getContent() instanceof Multipart mp) {
+				for (int i = 0; i < mp.getCount(); i++) {
+					walk(mp.getBodyPart(i), depth + 1, found);
+				}
+			}
+		}
+		else if (part.isMimeType("message/rfc822")) {
+			if (part.getContent() instanceof Part nested) {
+				walk(nested, depth + 1, found);
+			}
+		}
+		else if (part.isMimeType("text/plain")) {
+			found.plain = text(part);
+		}
+		else if (part.isMimeType("text/html") && found.html == null) {
+			found.html = text(part);
+		}
+	}
+
+	private static boolean isAttachment(Part part) throws MessagingException {
+		return Part.ATTACHMENT.equalsIgnoreCase(part.getDisposition()) || part.getFileName() != null;
+	}
+
+	/** A text part's decoded content; an unknown charset falls back to UTF-8. */
+	private static String text(Part part) throws MessagingException, IOException {
+		try {
+			Object content = part.getContent();
+			if (content instanceof String s) {
+				return s;
+			}
+		}
+		catch (UnsupportedEncodingException ex) {
+			// fall through to the raw bytes
+		}
+		try (InputStream in = part.getInputStream()) {
+			return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+		}
+	}
+
+	private static String normalizePlain(String text) {
+		return BLANK_RUNS.matcher(clean(text).replace("\r\n", "\n").replace('\r', '\n')).replaceAll("\n\n").strip();
+	}
+
+	/**
+	 * HTML to text: script, style and similar content is dropped, block elements start and end a
+	 * line, {@code <br>} is a line break, and runs of three or more newlines collapse to two.
+	 */
+	private static String htmlToText(String html) {
+		Document doc = Jsoup.parse(html);
+		doc.select("script, style, noscript, template, head, title").remove();
+		StringBuilder out = new StringBuilder();
+		doc.body().traverse(new NodeVisitor() {
+			@Override
+			public void head(Node node, int depth) {
+				if (node instanceof TextNode t) {
+					String s = t.getWholeText().replaceAll("\\s+", " ");
+					if (!s.isBlank() || !endsLine(out)) {
+						out.append(s);
+					}
+				}
+				else if (node instanceof Element e) {
+					if (e.normalName().equals("br")) {
+						out.append('\n');
+					}
+					else if (e.isBlock()) {
+						newline(out);
+					}
+				}
+			}
+
+			@Override
+			public void tail(Node node, int depth) {
+				if (node instanceof Element e && e.isBlock()) {
+					newline(out);
+				}
+			}
+		});
+		StringBuilder lines = new StringBuilder(out.length());
+		for (String line : clean(out.toString()).split("\n", -1)) {
+			lines.append(HORIZONTAL_SPACE.matcher(line).replaceAll(" ").strip()).append('\n');
+		}
+		return BLANK_RUNS.matcher(lines).replaceAll("\n\n").strip();
+	}
+
+	private static boolean endsLine(StringBuilder out) {
+		return out.isEmpty() || out.charAt(out.length() - 1) == '\n';
+	}
+
+	private static void newline(StringBuilder out) {
+		if (!endsLine(out)) {
+			out.append('\n');
+		}
+	}
+
+	/** Truncates to {@link #MAX_BODY_CHARS} without splitting a surrogate pair. */
+	private static String cap(String text) {
+		if (text.length() <= MAX_BODY_CHARS) {
+			return text;
+		}
+		int end = Character.isHighSurrogate(text.charAt(MAX_BODY_CHARS - 1)) ? MAX_BODY_CHARS - 1 : MAX_BODY_CHARS;
+		return text.substring(0, end);
+	}
+
+	/** Postgres {@code text} cannot hold NUL. */
+	private static String clean(String s) {
+		return s.indexOf('\0') < 0 ? s : s.replace("\0", "");
+	}
+
+	private static boolean isBlank(String s) {
+		return s == null || s.isBlank();
+	}
+
+	private static String sha256(String s) {
+		try {
+			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));
+		}
+		catch (NoSuchAlgorithmException ex) {
+			throw new IllegalStateException(ex);
+		}
+	}
+
+	private static final class Bodies {
+
+		String plain;
+
+		String html;
+
+	}
+
+}
