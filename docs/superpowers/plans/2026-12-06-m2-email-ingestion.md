@@ -266,6 +266,12 @@ if |apps| == 1 → MATCHED else AMBIGUOUS(apps)
 - Produces: `record Classification(DetectedStatus status, double confidence, String rule)`.
 - Produces: `interface EmailClassifier { Classification classify(EmailMessage email); }` (the README's strategy seam for a later LLM classifier).
 - Produces: `@Component RuleClassifier implements EmailClassifier`. Looks at the subject and the first 5,000 body chars. Rules are an ordered list of `(id, status, confidence, Pattern)`; precedence **REJECTED > OFFER > INTERVIEW > OA > APPLIED > IGNORE**, and within the winning status the highest confidence. Nothing matches → `(UNKNOWN, 0.0, "none")`.
+- Produces: `final class JobEvidence { static final int REQUIRED = 2; static int score(EmailMessage email) }`. It looks at the sender, the subject and the first 5,000 body chars, and counts each signal once.
+  - **Strong signals (2 points each):**
+    - the sender is an ATS or job-site domain from `Names`' list;
+    - a distinctive phrase: "your candidacy", "talent acquisition", "hiring team", "recruiting team", "applying for the … (position|role)", "application for the … (position|role)".
+  - **Normal signals (1 point each, whole words, case-insensitive):** position, role, job, opening, internship, candidate, resume/résumé/CV, recruiter, recruiting, hiring, interview.
+  - An email "is about a job" when `score ≥ REQUIRED`. This is Parker's two-signal rule: a recruiter writing from a plain company address passes; an apartment, loan or school "application received" email does not.
 - Produces: `@Component EmailFieldExtractor` with `EmailExtraction extract(EmailMessage email)`. Template patterns with named groups `company` and `title`. Cleans values (trim, strip trailing punctuation and a leading "the", collapse whitespace). Confidence `0.95` when both company and title come from templates. `0.0` when either is missing, longer than 120 chars, or spans lines. For `*.myworkday.com` senders, the company may come from the tenant (title-cased) when the template gives only the title.
 
 Initial rules (ids are stored in `inbound_emails.rule`; exact regexes are the implementer's, the fixtures decide):
@@ -303,9 +309,11 @@ Fixture corpus (each `.eml` has `From`, `Subject`, `Date`, `Message-ID` and a re
 | `linkedin-application-viewed.eml` | IGNORE | — |
 | `linkedin-job-alert.eml` | IGNORE | — |
 | `newsletter-mentions-interview-tips.eml` | UNKNOWN | — |
+| `recruiter-direct-confirmation.eml` (from `jane.doe@fernway.com`, no ATS: "Thanks for applying for the Java Developer role") | APPLIED, `JobEvidence` ≥ 2 | Fernway / Java Developer |
+| `apartment-application-received.eml` (property-management sender: "We've received your application for Unit 4B at Parkview Residences") | any status; `JobEvidence` < 2 | — |
 
 - [ ] **Step 1: Write the fixtures.**
-- [ ] **Step 2: Write failing parameterized tests:** `classifiesFixture(file, status)` asserting the status and, for every row except `rejection-unfortunately-only`, confidence ≥ 0.9; `rejectionWithOnlyUnfortunatelyIsBelowThreshold`; `extractsCompanyAndTitle(file, company, title)` for the APPLIED rows with confidence ≥ 0.9; `noExtractionFromRejectionsOrNewsletters`; `overlongTitleIsNotConfident`.
+- [ ] **Step 2: Write failing parameterized tests:** `classifiesFixture(file, status)` asserting the status and, for every row except `rejection-unfortunately-only`, confidence ≥ 0.9; `rejectionWithOnlyUnfortunatelyIsBelowThreshold`; `extractsCompanyAndTitle(file, company, title)` for the APPLIED rows with confidence ≥ 0.9; `noExtractionFromRejectionsOrNewsletters`; `overlongTitleIsNotConfident`; `JobEvidenceTest`: every APPLIED fixture scores ≥ 2, `apartment-application-received` scores < 2, and each signal counts only once (an email that says "role" five times scores 1).
 - [ ] **Step 3: Run, expect FAIL.**
 - [ ] **Step 4: Implement** the classifier and extractor until the corpus passes. Don't special-case fixture file names or companies.
 - [ ] **Step 5: Run, expect PASS.**
@@ -340,8 +348,8 @@ The decision table (`note` texts are shown in the UI; keep them):
 | 6 | MATCHED, transition allowed | AUTO_APPLIED | `applyAutomated(..., EMAIL, sentAt, emailId)`; "Moved to {Status}" |
 | 7 | MATCHED, transition not allowed | PENDING_REVIEW | "Can't move from {From} to {To} automatically" |
 | 8 | AMBIGUOUS | PENDING_REVIEW | store `candidate_ids`; "Matches more than one application" |
-| 9 | NONE, target APPLIED, extraction ≥ 0.9 | AUTO_APPLIED | `createFromEmail` with company, title, initial APPLIED at `sentAt`, `foundVia` LINKEDIN for `linkedin.com` senders, INDEED for `indeed.com`/`indeedemail.com`, else null; "Created application" |
-| 10 | NONE, otherwise | PENDING_REVIEW | "No matching application" |
+| 9 | NONE, target APPLIED, extraction ≥ 0.9, `JobEvidence.score ≥ REQUIRED` | AUTO_APPLIED | `createFromEmail` with company, title, initial APPLIED at `sentAt`, `foundVia` LINKEDIN for `linkedin.com` senders, INDEED for `indeed.com`/`indeedemail.com`, else null; "Created application" |
+| 10 | NONE, otherwise | PENDING_REVIEW | "May not be about a job" when `JobEvidence.score < REQUIRED`, else "No matching application" |
 
 Always store `detected_status`, `confidence`, `rule`, `extracted_company`, `extracted_title`, `processed_at`.
 
@@ -349,6 +357,8 @@ Always store `detected_status`, `confidence`, `rule`, `extracted_company`, `extr
   - `createdApplicationHasEmailCreationRowDatedBySentAt` (history row `changed_by = EMAIL`, `inbound_email_id` set, `applied_at` = Date header).
   - `secondConfirmationForSameJobLinksInsteadOfDuplicating` (LinkedIn email then Greenhouse email for the same company and title → one application; the second email is LINKED).
   - `secondRoleAtSameCompanyCreatesSecondApplication`.
+  - `nonJobApplicationReceivedGoesToReviewNotCreated` (the apartment fixture: no application created, PENDING_REVIEW, note "May not be about a job").
+  - `recruiterFromCompanyAddressCreatesApplication` (the recruiter-direct fixture).
   - `processingANonReceivedEmailDoesNothing` (call `process` twice → one history row).
   - `otherUsersApplicationsAreNeverCandidates`.
   - `JobApplicationServiceTest.createFromEmailRecordsEmailSource`.
@@ -493,7 +503,7 @@ Plus a Dismiss button. The empty review tab says "Nothing to review. New emails 
 - [ ] **Step 5: Docs.**
   - `docs/deploy.md`: new "Email ingestion (Gmail)" section:
     - The four Parker steps from Task 0 Step 3.
-    - The filter search: `from:(greenhouse.io OR greenhouse-mail.io OR lever.co OR ashbyhq.com OR myworkday.com OR smartrecruiters.com OR icims.com OR jobvite.com OR workablemail.com OR jobs-noreply@linkedin.com OR hackerrank.com OR codesignal.com) OR subject:("thank you for applying" OR "thanks for applying" OR "your application" OR "application received" OR "interview" OR "assessment")`.
+    - The filter search: `from:(greenhouse.io OR greenhouse-mail.io OR lever.co OR ashbyhq.com OR myworkday.com OR smartrecruiters.com OR icims.com OR jobvite.com OR workablemail.com OR jobs-noreply@linkedin.com OR hackerrank.com OR codesignal.com) OR subject:("thank you for applying" OR "thanks for applying" OR "your application" OR "application received" OR "interview" OR "assessment" OR "candidate" OR "position" OR "role" OR "recruiter" OR "opportunity") OR "your candidacy" OR "talent acquisition" OR "hiring team"`. Explain that the filter is deliberately broad: the app's own checks (job signals, 0.9 confidence, `/inbox` review) handle the noise. Add an optional tip for excluding known non-job senders (`-from:` / `-subject:(lease OR apartment OR rental)`).
     - The Render env vars (`APP_MAIL_ENABLED=true`, `APP_MAIL_USERNAME`, `APP_MAIL_PASSWORD`, `APP_OWNER_EMAIL`, `APP_MAIL_SINCE`).
     - How to run the backfill (Actions → Jobs → Run workflow, job `email-check`, repeat `30`, repeated until a run reports 0 items).
     - How to re-run review items after a rules change (`email-requeue`, then `email-check`).
