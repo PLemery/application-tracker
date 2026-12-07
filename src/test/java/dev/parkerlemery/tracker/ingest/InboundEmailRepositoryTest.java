@@ -48,6 +48,23 @@ class InboundEmailRepositoryTest {
 	}
 
 	@Test
+	void insertIfAbsentAcceptsNullFromNameAndNullSentAt() {
+		long u = user();
+		EmailMessage m = new EmailMessage("<nulls@mail>", "jobs@acme.example", null, "Thanks for applying", null,
+				"We received your application.");
+
+		assertThat(repository.insertIfAbsent(u, m, FETCHED)).isTrue();
+
+		var row = jdbc.sql("SELECT from_name, received_at FROM inbound_emails WHERE user_id = ? AND message_id = ?")
+			.param(u)
+			.param("<nulls@mail>")
+			.query((rs, i) -> new Object[] { rs.getString("from_name"), rs.getTimestamp("received_at").toInstant() })
+			.single();
+		assertThat(row[0]).isNull();
+		assertThat(row[1]).isEqualTo(FETCHED);
+	}
+
+	@Test
 	void findReceivedIdsIsOldestFirstAndOnlyReceived() {
 		long u = user();
 		InboundEmail newer = repository.save(new InboundEmail(u, message("<n@mail>", FETCHED.minusSeconds(60)), FETCHED));

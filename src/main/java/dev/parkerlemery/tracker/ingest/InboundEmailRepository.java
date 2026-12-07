@@ -36,6 +36,7 @@ public interface InboundEmailRepository extends JpaRepository<InboundEmail, Long
 				Timestamp.from(fetchedAt)) == 1;
 	}
 
+	/** Raw insert with no received-at clamp; callers must use {@link #insertIfAbsent} instead. */
 	@Transactional
 	@Modifying
 	@Query(value = """
