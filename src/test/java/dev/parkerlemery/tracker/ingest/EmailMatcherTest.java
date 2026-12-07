@@ -214,6 +214,46 @@ class EmailMatcherTest {
 		assertThat(result).isEqualTo(MatchResult.none());
 	}
 
+	@Test
+	void senderDomainMatchIsNeverVetoedByExtraction() {
+		var byName = matcher.match(email("jobs@stripe.com", null, "Thanks for applying", ""),
+				new EmailExtraction("Stripe Payments", null, 0.95), DetectedStatus.APPLIED,
+				List.of(app(1, "Stripe", null, "Engineer")));
+		var byStoredDomain = matcher.match(email("recruiting@squareup.com", null, "Thanks for applying", ""),
+				new EmailExtraction("Square", null, 0.95), DetectedStatus.APPLIED,
+				List.of(app(7, "Block", "squareup.com", "Engineer")));
+		var notRerouted = matcher.match(email("jobs@stripe.com", null, "Thanks for applying", ""),
+				new EmailExtraction("Acme", null, 0.95), DetectedStatus.APPLIED,
+				List.of(app(1, "Stripe", null, "Engineer"), app(2, "Acme", null, "Engineer")));
+
+		assertThat(byName).isEqualTo(MatchResult.matched(1));
+		assertThat(byStoredDomain).isEqualTo(MatchResult.matched(7));
+		assertThat(notRerouted).isEqualTo(MatchResult.matched(1));
+	}
+
+	@Test
+	void displayNameMatchIsNeverVetoedByExtraction() {
+		var candidates = List.of(app(1, "Lumora", null, "Engineer"), app(2, "Acme", null, "Engineer"));
+
+		var vetoed = matcher.match(email("no-reply@greenhouse.io", "Lumora Hiring Team", "Thanks", ""),
+				new EmailExtraction("Northwind", null, 0.95), DetectedStatus.APPLIED, candidates);
+		var rerouted = matcher.match(email("no-reply@greenhouse.io", "Lumora Hiring Team", "Thanks", ""),
+				new EmailExtraction("Acme", null, 0.95), DetectedStatus.APPLIED, candidates);
+
+		assertThat(vetoed).isEqualTo(MatchResult.matched(1));
+		assertThat(rerouted).isEqualTo(MatchResult.matched(1));
+	}
+
+	@Test
+	void extractionContainingHitKeyDoesNotVeto() {
+		var result = matcher.match(
+				email("no-reply@greenhouse.io", "Hiring Team", "Next steps", "Thanks for your interest in Stripe."),
+				new EmailExtraction("Stripe Payments", null, 0.95), DetectedStatus.INTERVIEW,
+				List.of(app(1, "Stripe", null, "Engineer")));
+
+		assertThat(result).isEqualTo(MatchResult.matched(1));
+	}
+
 	private static EmailMessage email(String from, String fromName, String subject, String body) {
 		return new EmailMessage("<id@test>", from, fromName, subject, Instant.parse("2026-12-06T12:00:00Z"), body);
 	}

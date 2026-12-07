@@ -17,7 +17,9 @@ final class Names {
 	/** Applicant tracking systems and job sites: their mail is about a job, but the domain names no employer. */
 	private static final Set<String> JOB_SITE_DOMAINS = Set.of("greenhouse.io", "greenhouse-mail.io", "lever.co",
 			"hire.lever.co", "ashbyhq.com", "smartrecruiters.com", "icims.com", "jobvite.com", "workablemail.com",
-			"linkedin.com", "indeed.com", "indeedemail.com", "hackerrank.com", "codesignal.com");
+			"linkedin.com", "indeed.com", "indeedemail.com", "hackerrank.com", "codesignal.com", "taleo.net",
+			"workable.com", "successfactors.com", "successfactors.eu", "teamtailor.com", "recruitee.com",
+			"applytojob.com", "breezy.hr", "jazzhr.com");
 
 	/** Personal mail providers: the domain names no employer. */
 	private static final Set<String> MAIL_PROVIDER_DOMAINS = Set.of("gmail.com", "outlook.com", "yahoo.com");

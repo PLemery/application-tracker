@@ -22,6 +22,9 @@ public class EmailMatcher {
 	/** Company keys shorter than this ("X") are too likely to appear by chance, so free text never names them. */
 	static final int MIN_TEXT_KEY_LENGTH = 3;
 
+	/** Levels from this index on (subject, body) are free-text mentions, weaker than the extracted company. */
+	private static final int FIRST_FREE_TEXT_LEVEL = 2;
+
 	public MatchResult match(EmailMessage email, EmailExtraction extraction, DetectedStatus status,
 			List<MatchCandidate> candidates) {
 		EmailExtraction found = extraction == null ? EmailExtraction.NONE : extraction;
@@ -50,8 +53,9 @@ public class EmailMatcher {
 				key -> freeTextAllowed && named(body, key, companies.get(key), found, false));
 
 		List<String> hits = List.of();
-		for (Predicate<String> level : levels) {
-			hits = companies.keySet().stream().filter(level).toList();
+		int hitLevel = 0;
+		for (; hitLevel < levels.size(); hitLevel++) {
+			hits = companies.keySet().stream().filter(levels.get(hitLevel)).toList();
 			if (!hits.isEmpty()) {
 				break;
 			}
@@ -69,9 +73,11 @@ public class EmailMatcher {
 
 		String hit = hits.getFirst();
 		String extractedKey = Names.companyKey(found.company());
-		if (!extractedKey.isEmpty() && !extractedKey.equals(hit)) {
-			// The extractor read a different company: it is more specific than a mention if we track it, and
-			// otherwise the email is about a company we do not track.
+		if (hitLevel >= FIRST_FREE_TEXT_LEVEL && !extractedKey.isEmpty() && !extractedKey.contains(hit)
+				&& !hit.contains(extractedKey)) {
+			// A mere mention lost to the extractor's reading of a different company: that company is more
+			// specific if we track it, and otherwise the email is about a company we do not track. Sender and
+			// display-name hits are stronger evidence than the extraction and are never overridden.
 			if (!companies.containsKey(extractedKey)) {
 				return MatchResult.none();
 			}

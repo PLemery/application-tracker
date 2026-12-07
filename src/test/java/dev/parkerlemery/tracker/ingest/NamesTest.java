@@ -105,13 +105,19 @@ class NamesTest {
 
 	@ParameterizedTest
 	@ValueSource(strings = { "no-reply@greenhouse.io", "no-reply@us.greenhouse-mail.io", "a@hire.lever.co",
-			"jobs-noreply@linkedin.com", "a@indeedemail.com", "a@codesignal.com", "noreply@acme.wd5.myworkday.com" })
+			"jobs-noreply@linkedin.com", "a@indeedemail.com", "a@codesignal.com", "noreply@acme.wd5.myworkday.com",
+			"a@taleo.net", "a@acme.taleo.net", "a@workable.com", "a@successfactors.com", "a@successfactors.eu",
+			"a@teamtailor.com", "a@recruitee.com", "a@applytojob.com", "a@breezy.hr", "a@jazzhr.com" })
 	void jobSiteSendersAreAtsAndJobSites(String from) {
 		assertThat(Names.isJobSiteSender(from)).isTrue();
+		if (!from.contains("myworkday")) {
+			assertThat(Names.senderCompanyKey(from)).isEmpty();
+		}
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "me@gmail.com", "me@outlook.com", "me@yahoo.com", "jobs@stripe.com", "x@notlinkedin.com" })
+	@ValueSource(strings = { "me@gmail.com", "me@outlook.com", "me@yahoo.com", "jobs@stripe.com", "x@notlinkedin.com",
+			"people@rippling.com", "hr@bamboohr.com" })
 	void mailProvidersAndCompaniesAreNotJobSiteSenders(String from) {
 		assertThat(Names.isJobSiteSender(from)).isFalse();
 	}
