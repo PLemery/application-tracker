@@ -32,12 +32,26 @@ class EmailFieldExtractorTest {
 		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
 	}
 
+	/**
+	 * The guarantee comes from the templates being anchored on confirmation wording, not from the extractor
+	 * knowing the status; see {@link #rejectionNamingJobAndCompanyStillExtracts()}. That is safe because an
+	 * application is only created from an email classified APPLIED.
+	 */
 	@ParameterizedTest
 	@ValueSource(strings = { "greenhouse-rejection-thanks-opening.eml", "lever-rejection.eml",
 			"rejection-unfortunately-only.eml", "bulk-greenhouse-rejection.eml",
 			"newsletter-mentions-interview-tips.eml" })
 	void noExtractionFromRejectionsOrNewsletters(String file) {
 		assertThat(extractor.extract(EmailFixtures.load(file)).confidence()).isLessThan(0.9);
+	}
+
+	/** Documents the limit of {@link #noExtractionFromRejectionsOrNewsletters}: the extractor is status-blind. */
+	@Test
+	void rejectionNamingJobAndCompanyStillExtracts() {
+		EmailExtraction result = extract("Update",
+				"Thank you for your application for the Backend Engineer position at Lumora. Unfortunately, we have decided to move forward with other candidates.");
+
+		assertThat(result).isEqualTo(new EmailExtraction("Lumora", "Backend Engineer", 0.95));
 	}
 
 	@Test

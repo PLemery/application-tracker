@@ -37,20 +37,27 @@ public class RuleClassifier implements EmailClassifier {
 			new Rule("reject-strong", DetectedStatus.REJECTED, 0.95, Guard.PREFIX,
 					"decided to (?:move forward|proceed|pursue|go)(?: with)? (?:other|another) (?:candidates?|applicants?)",
 					"(?:will not|won't|not to) (?:be )?(?:moving|move) forward with your (?:application|candidacy)",
-					"position has been filled", "\\bnot (?:been )?selected\\b", "decided not to proceed"),
+					"position has been filled",
+					"\\b(?:you|your (?:application|candidacy|profile)) (?:(?:have|has|were|was|are) )?not (?:been )?(?:selected|chosen)\\b",
+					"decided not to proceed",
+					"\\b(?:selected|chosen|hired|offered the (?:position|role) to) (?:another|a different) (?:candidate|applicant)\\b",
+					"\\bpursue (?:other )?candidates whose\\b"),
 			new Rule("reject-weak", DetectedStatus.REJECTED, 0.80, Guard.PREFIX,
 					"\\bunfortunately\\b(?=[\\s\\S]{0,200}?\\b(?:application|candidacy)\\b)",
 					"(?<=\\b(?:application|candidacy)\\b[\\s\\S]{0,200})\\bunfortunately\\b"),
 			new Rule("offer", DetectedStatus.OFFER, 0.95, Guard.PREFIX,
 					"pleased to (?:offer you|extend (?:to )?(?:you )?(?:an?|this|the|our) (?:formal |written |verbal )?offer)",
-					"\\boffer letter\\b", "\\bextend (?:you )?an offer\\b"),
+					"\\b(?:attached|enclosed|attaching|sending|find) [^.!?\\n]{0,30}\\boffer letter\\b",
+					"\\boffer letter (?:is|has been) (?:attached|enclosed|sent)\\b", "\\bextend (?:you )?an offer\\b"),
 			new Rule("interview-invite", DetectedStatus.INTERVIEW, 0.92, Guard.SENTENCE,
-					"\\b(?:like|love) to (?:schedule|set up|invite you\\b(?! to (?:apply|join|subscribe|register|explore|check|browse|view|a webinar)))",
+					"\\b(?:like|love) to (?:schedule|set up)\\b",
 					"\\binvit(?:e|ed|es|ing|ation)\\b[^.!?\\n]{0,30}\\binterview",
-					"\\byour availability\\b",
+					"\\b(?:share|send|provide|confirm|let (?:me|us) know|what is|what's) (?:me |us )?your availability\\b",
 					"\\bschedule (?:a|an|your) (?:(?:quick|brief|short|initial|first|\\d+[-\\s]?(?:minute|min))\\s+)?(?:(?:phone|video|technical|virtual|intro|introductory)\\s+)?(?:call|chat|interview|phone screen|screen|conversation)\\b"),
 			new Rule("oa-platform", DetectedStatus.OA, 0.95, Guard.SENTENCE,
-					"\\b(?:hackerrank|codesignal|codility|hirevue)\\b", "\\bonline assessment\\b",
+					"\\b(?:invit\\w*|complete|take|start)\\b[^.!?\\n]{0,60}\\b(?:hackerrank|codesignal|codility|hirevue)\\b",
+					"\\b(?:hackerrank|codesignal|codility|hirevue)\\b[^.!?\\n]{0,60}\\b(?:invit\\w*|complete|take|start)\\b",
+					"\\bonline assessment\\b",
 					"\\bcoding (?:challenge|assessment)\\b", "\\btake[-\\s]home\\b"),
 			new Rule("applied-confirm", DetectedStatus.APPLIED, 0.95, Guard.NONE,
 					"\\bthank(?:s| you) for (?:applying|your application)\\b",
@@ -68,13 +75,25 @@ public class RuleClassifier implements EmailClassifier {
 	/** Sentence ends: terminal punctuation before whitespace, or a blank line (the subject ends with one). */
 	private static final Pattern SENTENCE_END = Pattern.compile("[.!?](?=\\s)|\\n[ \\t]*\\n");
 
-	/** A sentence about applicants in general, not about this one. */
+	/**
+	 * A sentence about applicants in general, not about this one ("applicants not selected will not be contacted",
+	 * "shortlisted candidates will be invited to interview"). Checked on the sentence without the match itself, so a
+	 * rejection's own "other candidates" never counts, and "other candidates who…" is not generic either.
+	 */
 	private static final Pattern GENERIC = compile(
-			"\\b(?:every|each|all) (?:applicants?|candidates?|applications?)\\b|\\bhigh volume\\b|\\blarge (?:number|volume)\\b|\\b(?:candidates|applicants) who\\b");
+			"\\b(?:every|each|all) (?:applicants?|candidates?|applications?)\\b|\\bhigh volume\\b|\\blarge (?:number|volume)\\b"
+					+ "|(?<!other\\s)(?<!another\\s)\\b(?:applicants|candidates|those|individuals) (?:who|not|selected|will|are)\\b"
+					+ "|\\b(?:shortlisted|selected|qualified|successful) (?:candidates|applicants)\\b");
+
+	/** Before a status statement, these negate it ("we will never extend an offer without an interview"). */
+	private static final Pattern NEGATION = compile("\\b(?:never|not|no|without|won't|will not)\\b");
+
+	/** Anywhere in a sentence, these describe a hiring process rather than invite to a step of it. */
+	private static final Pattern PROCESS = compile("\\b(?:typically|usually|generally|process|consists? of|includes?)\\b");
 
 	/** Before the match, these make the sentence hypothetical ("if you are selected", "next steps may include"). */
 	private static final Pattern CONDITIONAL_BEFORE = compile(
-			"\\b(?:if|may|might|should|once|unless|whether)\\b");
+			"\\b(?:if|may|might|should|once|unless|whether|until|before|when)\\b");
 
 	/** After the match, these make it hypothetical ("we'll schedule an interview if there's a match"). */
 	private static final Pattern CONDITIONAL_AFTER = compile("\\b(?:if|unless|should)\\b");
@@ -100,11 +119,11 @@ public class RuleClassifier implements EmailClassifier {
 			.findFirst()
 			.orElse(Classification.NONE);
 
-		boolean confidentStatus = best.values()
-			.stream()
-			.anyMatch(c -> c.status() != DetectedStatus.IGNORE && c.confidence() >= CONFIDENT);
+		// Bulk mail is a posting only when nothing but IGNORE fired: a soft (0.80) rejection sent in bulk stays a
+		// rejection and goes to review instead of being dismissed.
+		boolean anyStatus = best.keySet().stream().anyMatch(s -> s != DetectedStatus.IGNORE);
 		boolean confidentIgnore = result.status() == DetectedStatus.IGNORE && result.confidence() >= CONFIDENT;
-		if (email.bulk() && !confidentStatus && !confidentIgnore && BULK_WORDS.matcher(text).find()) {
+		if (email.bulk() && !anyStatus && !confidentIgnore && BULK_WORDS.matcher(text).find()) {
 			return BULK_POSTING;
 		}
 		return result;
@@ -148,9 +167,17 @@ public class RuleClassifier implements EmailClassifier {
 
 		/** Never skipped. */
 		NONE,
-		/** Skipped when generic, or when a conditional comes before it in its sentence. */
+		/**
+		 * A status statement (rejection, offer): skipped when its sentence is generic, or when a conditional or a
+		 * negation comes before it in its sentence. Only the text before the match is checked for negation, so
+		 * phrases that contain "not" themselves ("will not be moving forward") still fire.
+		 */
 		PREFIX,
-		/** Also skipped when a conditional ("if", "unless", "should") follows it in its sentence. */
+		/**
+		 * An invitation to a step (interview, assessment): skipped when generic or conditional before it, when a
+		 * conditional ("if", "unless", "should") follows it, or when the sentence describes the process
+		 * ("typically includes", "process").
+		 */
 		SENTENCE
 
 	}
@@ -185,15 +212,21 @@ public class RuleClassifier implements EmailClassifier {
 					break;
 				}
 			}
-			if (GENERIC.matcher(text.substring(sentenceStart, sentenceEnd)).find()) {
+			String rawBefore = text.substring(sentenceStart, start);
+			String rawAfter = text.substring(end, sentenceEnd);
+			String rest = rawBefore + " | " + rawAfter;
+			if (GENERIC.matcher(rest).find()) {
 				return true;
 			}
-			String before = POLITE.matcher(text.substring(sentenceStart, start)).replaceAll(" ");
+			String before = POLITE.matcher(rawBefore).replaceAll(" ");
 			if (CONDITIONAL_BEFORE.matcher(before).find()) {
 				return true;
 			}
-			String after = POLITE.matcher(text.substring(end, sentenceEnd)).replaceAll(" ");
-			return guard == Guard.SENTENCE && CONDITIONAL_AFTER.matcher(after).find();
+			if (guard == Guard.PREFIX) {
+				return NEGATION.matcher(before).find();
+			}
+			String after = POLITE.matcher(rawAfter).replaceAll(" ");
+			return CONDITIONAL_AFTER.matcher(after).find() || PROCESS.matcher(rest).find();
 		}
 
 	}

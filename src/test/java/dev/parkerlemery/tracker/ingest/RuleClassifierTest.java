@@ -35,7 +35,11 @@ class RuleClassifierTest {
 			"indeed-recommended-jobs.eml, IGNORE",
 			"bulk-careers-digest.eml, IGNORE",
 			"bulk-greenhouse-rejection.eml, REJECTED",
-			"recruiter-direct-confirmation.eml, APPLIED" })
+			"recruiter-direct-confirmation.eml, APPLIED",
+			"confirmation-not-selected-boilerplate.eml, APPLIED",
+			"confirmation-fraud-warning.eml, APPLIED",
+			"confirmation-process-boilerplate.eml, APPLIED",
+			"bulk-newsletter-interview-tips.eml, IGNORE" })
 	void classifiesFixture(String file, DetectedStatus status) {
 		Classification result = classifier.classify(EmailFixtures.load(file));
 
@@ -146,6 +150,77 @@ class RuleClassifierTest {
 	void looksOnlyAtTheFirst5000BodyChars() {
 		String body = "x ".repeat(2600) + "We have decided to move forward with other candidates.";
 		assertThat(classify("Hello", body).status()).isEqualTo(DetectedStatus.UNKNOWN);
+	}
+
+	@Test
+	void directNotSelectedIsStillAStrongRejection() {
+		assertThat(classify("Update", "We regret to inform you that you have not been selected.").rule())
+			.isEqualTo("reject-strong");
+		assertThat(classify("Update", "Your application was not selected for the next round.").rule())
+			.isEqualTo("reject-strong");
+	}
+
+	@Test
+	void rejectionPhrasesContainingNotStillFire() {
+		assertThat(classify("Update", "After review, we will not be moving forward with your application.").rule())
+			.isEqualTo("reject-strong");
+		assertThat(classify("Update", "We have decided not to move forward with your candidacy.").rule())
+			.isEqualTo("reject-strong");
+	}
+
+	@Test
+	void selectedAnotherCandidateIsARejectionNotAPosting() {
+		Classification result = classify("Your application",
+				"We've selected another candidate for this role. In the meantime, check out similar roles.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void offerLetterAdviceIsNotAnOffer() {
+		assertThat(classify("How to negotiate your offer letter", "Five tips for your next negotiation.").status())
+			.isNotEqualTo(DetectedStatus.OFFER);
+		assertThat(classify("Offer", "Your offer letter is attached.").status()).isEqualTo(DetectedStatus.OFFER);
+	}
+
+	@Test
+	void negatedOfferIsNotAnOffer() {
+		assertThat(classify("Security", "We will never extend an offer over chat.").status())
+			.isNotEqualTo(DetectedStatus.OFFER);
+	}
+
+	@Test
+	void hiringEventInviteIsNotAnInterview() {
+		assertThat(classifier.classify(EmailFixtures.load("careers-event-invite.eml")).status())
+			.isNotEqualTo(DetectedStatus.INTERVIEW);
+	}
+
+	@Test
+	void availabilityOutsideARequestIsNotAnInterview() {
+		assertThat(classify("Profile", "Please keep your availability up to date in your candidate profile.")
+			.status()).isNotEqualTo(DetectedStatus.INTERVIEW);
+	}
+
+	@Test
+	void bareVendorMentionIsNotAnAssessment() {
+		assertThat(classify("Tips", "Practice on HackerRank to sharpen your skills.").status())
+			.isNotEqualTo(DetectedStatus.OA);
+	}
+
+	@Test
+	void bulkSoftRejectionIsNotIgnored() {
+		Classification result = classifier.classify(EmailFixtures.load("bulk-soft-rejection.eml"));
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+	}
+
+	@Test
+	void bulkFlagNeverOverridesAWeakStatus() {
+		EmailMessage email = new EmailMessage("<t@x>", "news@example.com", null, "Update", Instant.EPOCH,
+				"We reviewed your application. Unfortunately, we are filling other positions now.", true);
+
+		assertThat(classifier.classify(email).rule()).isEqualTo("reject-weak");
 	}
 
 	private Classification classify(String subject, String body) {
