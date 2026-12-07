@@ -35,7 +35,7 @@ public class RuleClassifier implements EmailClassifier {
 
 	private static final List<Rule> RULES = List.of(
 			new Rule("reject-strong", DetectedStatus.REJECTED, 0.95, Guard.PREFIX,
-					"decided to (?:move forward|proceed|pursue|go)(?: with)? (?:other|another) (?:candidates?|applicants?)",
+					"decided to (?:move forward|proceed|pursue|go)(?: with)? (?:other|another|(?:more|better|stronger|different)(?: \\w+)?) (?:candidates?|applicants?)",
 					"(?:will not|won't|not to) (?:be )?(?:moving|move) forward with your (?:application|candidacy)",
 					"position has been filled",
 					"\\b(?:you|your (?:application|candidacy|profile)) (?:(?:have|has|were|was|are) )?not (?:been )?(?:selected|chosen)\\b",
@@ -45,7 +45,7 @@ public class RuleClassifier implements EmailClassifier {
 			new Rule("reject-weak", DetectedStatus.REJECTED, 0.80, Guard.PREFIX,
 					"\\bunfortunately\\b(?=[\\s\\S]{0,200}?\\b(?:application|candidacy)\\b)",
 					"(?<=\\b(?:application|candidacy)\\b[\\s\\S]{0,200})\\bunfortunately\\b"),
-			new Rule("offer", DetectedStatus.OFFER, 0.95, Guard.PREFIX,
+			new Rule("offer", DetectedStatus.OFFER, 0.95, Guard.NEGATABLE,
 					"pleased to (?:offer you|extend (?:to )?(?:you )?(?:an?|this|the|our) (?:formal |written |verbal )?offer)",
 					"\\b(?:attached|enclosed|attaching|sending|find) [^.!?\\n]{0,30}\\boffer letter\\b",
 					"\\boffer letter (?:is|has been) (?:attached|enclosed|sent)\\b", "\\bextend (?:you )?an offer\\b"),
@@ -76,14 +76,19 @@ public class RuleClassifier implements EmailClassifier {
 	private static final Pattern SENTENCE_END = Pattern.compile("[.!?](?=\\s)|\\n[ \\t]*\\n");
 
 	/**
-	 * A sentence about applicants in general, not about this one ("applicants not selected will not be contacted",
-	 * "shortlisted candidates will be invited to interview"). Checked on the sentence without the match itself, so a
-	 * rejection's own "other candidates" never counts, and "other candidates who…" is not generic either.
+	 * A sentence about applicants in general, not about this one ("we can't respond to every applicant"). Checked on
+	 * the sentence without the match itself.
 	 */
 	private static final Pattern GENERIC = compile(
-			"\\b(?:every|each|all) (?:applicants?|candidates?|applications?)\\b|\\bhigh volume\\b|\\blarge (?:number|volume)\\b"
-					+ "|(?<!other\\s)(?<!another\\s)\\b(?:applicants|candidates|those|individuals) (?:who|not|selected|will|are)\\b"
-					+ "|\\b(?:shortlisted|selected|qualified|successful) (?:candidates|applicants)\\b");
+			"\\b(?:every|each|all) (?:applicants?|candidates?|applications?)\\b|\\bhigh volume\\b|\\blarge (?:number|volume)\\b");
+
+	/**
+	 * A sentence whose subject is applicants in general ("Applicants not selected will not be contacted",
+	 * "Shortlisted candidates will be invited to interview"). Only the sentence start counts, so a rejection's
+	 * object ("we will move forward with more qualified candidates") is never generic.
+	 */
+	private static final Pattern GENERIC_SUBJECT = compile(
+			"\\A[\\s\\-*\u2022]*(?:only |all )?(?:shortlisted |selected |qualified |successful )?(?:applicants|candidates|those|individuals)\\b");
 
 	/** Before a status statement, these negate it ("we will never extend an offer without an interview"). */
 	private static final Pattern NEGATION = compile("\\b(?:never|not|no|without|won't|will not)\\b");
@@ -93,7 +98,7 @@ public class RuleClassifier implements EmailClassifier {
 
 	/** Before the match, these make the sentence hypothetical ("if you are selected", "next steps may include"). */
 	private static final Pattern CONDITIONAL_BEFORE = compile(
-			"\\b(?:if|may|might|should|once|unless|whether|until|before|when)\\b");
+			"\\b(?:if|may|might|should|once|unless|whether|until|before)\\b");
 
 	/** After the match, these make it hypothetical ("we'll schedule an interview if there's a match"). */
 	private static final Pattern CONDITIONAL_AFTER = compile("\\b(?:if|unless|should)\\b");
@@ -168,11 +173,16 @@ public class RuleClassifier implements EmailClassifier {
 		/** Never skipped. */
 		NONE,
 		/**
-		 * A status statement (rejection, offer): skipped when its sentence is generic, or when a conditional or a
-		 * negation comes before it in its sentence. Only the text before the match is checked for negation, so
-		 * phrases that contain "not" themselves ("will not be moving forward") still fire.
+		 * A rejection: skipped when its sentence is generic or a conditional comes before it in its sentence. Never
+		 * skipped for a negation: real rejections say "we are not able to move forward", and a lost rejection is
+		 * worse than an extra review.
 		 */
 		PREFIX,
+		/**
+		 * An offer: as {@link #PREFIX}, and also skipped when a negation comes before it in its sentence ("we will
+		 * never extend an offer without an interview"). Only text before the match counts.
+		 */
+		NEGATABLE,
 		/**
 		 * An invitation to a step (interview, assessment): skipped when generic or conditional before it, when a
 		 * conditional ("if", "unless", "should") follows it, or when the sentence describes the process
@@ -215,7 +225,7 @@ public class RuleClassifier implements EmailClassifier {
 			String rawBefore = text.substring(sentenceStart, start);
 			String rawAfter = text.substring(end, sentenceEnd);
 			String rest = rawBefore + " | " + rawAfter;
-			if (GENERIC.matcher(rest).find()) {
+			if (GENERIC.matcher(rest).find() || GENERIC_SUBJECT.matcher(text.substring(sentenceStart, sentenceEnd)).find()) {
 				return true;
 			}
 			String before = POLITE.matcher(rawBefore).replaceAll(" ");
@@ -223,6 +233,9 @@ public class RuleClassifier implements EmailClassifier {
 				return true;
 			}
 			if (guard == Guard.PREFIX) {
+				return false;
+			}
+			if (guard == Guard.NEGATABLE) {
 				return NEGATION.matcher(before).find();
 			}
 			String after = POLITE.matcher(rawAfter).replaceAll(" ");

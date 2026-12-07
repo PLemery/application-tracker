@@ -39,7 +39,8 @@ class RuleClassifierTest {
 			"confirmation-not-selected-boilerplate.eml, APPLIED",
 			"confirmation-fraud-warning.eml, APPLIED",
 			"confirmation-process-boilerplate.eml, APPLIED",
-			"bulk-newsletter-interview-tips.eml, IGNORE" })
+			"bulk-newsletter-interview-tips.eml, IGNORE",
+			"rejection-thanks-when-reviewed.eml, REJECTED" })
 	void classifiesFixture(String file, DetectedStatus status) {
 		Classification result = classifier.classify(EmailFixtures.load(file));
 
@@ -221,6 +222,26 @@ class RuleClassifierTest {
 				"We reviewed your application. Unfortunately, we are filling other positions now.", true);
 
 		assertThat(classifier.classify(email).rule()).isEqualTo("reject-weak");
+	}
+
+	@Test
+	void negationBeforeARejectionDoesNotHideIt() {
+		Classification notAble = classify("Update",
+				"Unfortunately, we are not able to move forward with your application at this time.");
+		assertThat(notAble.status()).isEqualTo(DetectedStatus.REJECTED);
+
+		Classification noDoubt = classify("Update",
+				"While there's no doubt you have great skills, we have decided to pursue other candidates.");
+		assertThat(noDoubt.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(noDoubt.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void pluralCandidatesAsObjectAreNotGeneric() {
+		Classification result = classify("Update", "We have decided to move forward with more qualified candidates.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
 	}
 
 	private Classification classify(String subject, String body) {
