@@ -99,6 +99,55 @@ final class MimeMessages {
 		}
 	}
 
+	/**
+	 * A stand-in for a message {@link #parse} could not read: whatever of its sender, subject, {@code Date} and
+	 * Message-ID can still be read (each on its own, capped as in {@link #parse}), and no body. Without a usable
+	 * Message-ID it gets {@code <unreadable-uid-{uid}@imap>}, so later fetches deduplicate it. Never throws.
+	 */
+	static EmailMessage placeholder(MimeMessage message, long uid, Instant now) {
+		InternetAddress from = firstFrom(message);
+		String fromAddress = "unknown";
+		String fromName = null;
+		try {
+			if (from != null && !isBlank(from.getAddress())) {
+				fromAddress = truncate(clean(from.getAddress()).strip().toLowerCase(Locale.ROOT),
+						MAX_FROM_ADDRESS_CHARS);
+			}
+			if (from != null && !isBlank(from.getPersonal())) {
+				fromName = truncate(clean(from.getPersonal()).strip(), MAX_FROM_NAME_CHARS);
+			}
+		}
+		catch (RuntimeException ex) {
+			// keep the defaults
+		}
+		String subject = "";
+		try {
+			String raw = message.getSubject();
+			subject = raw == null ? "" : truncate(clean(raw).strip(), MAX_SUBJECT_CHARS);
+		}
+		catch (MessagingException | RuntimeException ex) {
+			// keep the default
+		}
+		Instant sentAt = now;
+		try {
+			sentAt = sentAt(message, now);
+		}
+		catch (MessagingException | RuntimeException ex) {
+			// keep the default
+		}
+		String messageId = "<unreadable-uid-" + uid + "@imap>";
+		try {
+			String id = message.getMessageID();
+			if (!isBlank(id)) {
+				messageId = messageId(message);
+			}
+		}
+		catch (MessagingException | RuntimeException ex) {
+			// keep the synthetic id
+		}
+		return new EmailMessage(messageId, fromAddress, fromName, subject, sentAt, "", false);
+	}
+
 	private static InternetAddress firstFrom(MimeMessage message) {
 		try {
 			Address[] from = message.getFrom();
@@ -110,7 +159,7 @@ final class MimeMessages {
 				}
 			}
 		}
-		catch (MessagingException ex) {
+		catch (MessagingException | RuntimeException ex) {
 			// a malformed From header is treated as missing
 		}
 		return null;

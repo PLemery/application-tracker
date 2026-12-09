@@ -26,6 +26,8 @@ class EmailCheckJob implements TriggeredJob {
 
 	static final String NAME = "email-check";
 
+	static final String NOTE_UNREADABLE = "Couldn't read this email";
+
 	private static final Logger log = LoggerFactory.getLogger(EmailCheckJob.class);
 
 	private final EmailSource source;
@@ -78,7 +80,7 @@ class EmailCheckJob implements TriggeredJob {
 		FetchResult batch = fetch(userId);
 		int read = batch.messages().size() + batch.skipped();
 		int processed = batch.complete() ? process(userId) : 0;
-		log.info("Email check: read {} messages ({} unreadable, skipped), fetch {}, processed {}", read,
+		log.info("Email check: read {} messages ({} unreadable, stored for review), fetch {}, processed {}", read,
 				batch.skipped(), batch.complete() ? "complete" : "not complete", processed);
 		return read + processed;
 	}
@@ -94,7 +96,7 @@ class EmailCheckJob implements TriggeredJob {
 						batch.skipped());
 			}
 			else {
-				log.warn("{} of {} messages in the batch could not be read and were skipped", batch.skipped(),
+				log.warn("{} of {} messages in the batch could not be read; stored for review", batch.skipped(),
 						batch.skipped() + batch.messages().size());
 			}
 		}
@@ -102,6 +104,10 @@ class EmailCheckJob implements TriggeredJob {
 		tx.executeWithoutResult(status -> {
 			for (EmailMessage message : batch.messages()) {
 				emails.insertIfAbsent(userId, message, now);
+			}
+			// Ruling M2-R18: an unreadable message reaches review instead of being dropped.
+			for (EmailMessage placeholder : batch.unreadable()) {
+				emails.insertUnreadableIfAbsent(userId, placeholder, now, NOTE_UNREADABLE);
 			}
 			syncState.save(key, batch.next(), now);
 		});

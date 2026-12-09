@@ -173,6 +173,36 @@ class ImapEmailSourceTest {
 		assertThat(result.complete()).isTrue();
 	}
 
+	/** Ruling M2-R18: an unreadable message becomes a placeholder with the headers that could be read. */
+	@Test
+	void unreadableMessageBecomesAPlaceholderWithItsHeaders() throws Exception {
+		jobApps.appendMessage(message("<broken@mail>", "Broken"), new Flags(), received("2026-07-02"));
+		MimeMessage noId = message("<gone@mail>", "No id");
+		noId.removeHeader("Message-ID");
+		jobApps.appendMessage(noId, new Flags(), received("2026-07-03"));
+		AppProperties.Mail mail = new AppProperties.Mail(true, "127.0.0.1", ServerSetupTest.IMAP.getPort(), false,
+				LOGIN, PASSWORD, FOLDER, SINCE, 50, 100);
+		ImapEmailSource failing = new ImapEmailSource(mail, Clock.fixed(NOW, ZoneOffset.UTC), (m, now) -> {
+			throw new IllegalArgumentException("Unreadable email");
+		});
+
+		FetchResult result = failing.fetch(SyncCursor.START, SINCE, 10);
+
+		assertThat(result.messages()).isEmpty();
+		assertThat(result.skipped()).isEqualTo(2);
+		assertThat(result.unreadable()).hasSize(2);
+		EmailMessage broken = result.unreadable().getFirst();
+		assertThat(broken.messageId()).isEqualTo("<broken@mail>");
+		assertThat(broken.subject()).isEqualTo("Broken");
+		assertThat(broken.fromAddress()).isEqualTo("jobs@acme.example");
+		assertThat(broken.fromName()).isEqualTo("Acme Recruiting");
+		assertThat(broken.sentAt()).isEqualTo(Instant.parse("2026-07-01T09:00:00Z"));
+		assertThat(broken.bodyText()).isEmpty();
+		long uid = jobApps.getMessages().getLast().getUid();
+		assertThat(result.unreadable().getLast().messageId()).isEqualTo("<unreadable-uid-" + uid + "@imap>");
+		assertThat(result.unreadable().getLast().subject()).isEqualTo("No id");
+	}
+
 	@Test
 	void emptyFolderFromStartIsCompleteWithNothingRead() {
 		FetchResult result = source.fetch(SyncCursor.START, SINCE, 10);

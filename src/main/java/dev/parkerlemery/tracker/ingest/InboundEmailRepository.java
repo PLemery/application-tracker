@@ -51,6 +51,31 @@ public interface InboundEmailRepository extends JpaRepository<InboundEmail, Long
 				m.bulk(), Timestamp.from(fetchedAt)) == 1;
 	}
 
+	/**
+	 * Stores a placeholder for a message that could not be read straight into review (ruling M2-R18), unless this
+	 * user already has one with its message id. Returns whether a row was inserted.
+	 */
+	default boolean insertUnreadableIfAbsent(long userId, EmailMessage m, Instant fetchedAt, String note) {
+		return insertReviewRow(userId, m.messageId(), m.fromAddress(), m.fromName(), m.subject(),
+				Timestamp.from(InboundEmail.receivedAt(m.sentAt(), fetchedAt)), m.bodyText(), m.bulk(),
+				Timestamp.from(fetchedAt), note) == 1;
+	}
+
+	/** Raw insert of a {@code PENDING_REVIEW} row; callers must use {@link #insertUnreadableIfAbsent}. */
+	@Transactional
+	@Modifying
+	@Query(value = """
+			INSERT INTO inbound_emails (user_id, message_id, from_address, from_name, subject, received_at,
+			                            body_text, is_bulk, fetched_at, state, note, processed_at)
+			VALUES (:userId, :messageId, :fromAddress, :fromName, :subject, :receivedAt, :bodyText, :bulk,
+			        :fetchedAt, 'PENDING_REVIEW', :note, :fetchedAt)
+			ON CONFLICT (user_id, message_id) DO NOTHING""", nativeQuery = true)
+	int insertReviewRow(@Param("userId") long userId, @Param("messageId") String messageId,
+			@Param("fromAddress") String fromAddress, @Param("fromName") String fromName,
+			@Param("subject") String subject, @Param("receivedAt") Timestamp receivedAt,
+			@Param("bodyText") String bodyText, @Param("bulk") boolean bulk, @Param("fetchedAt") Timestamp fetchedAt,
+			@Param("note") String note);
+
 	/** Raw insert with no received-at clamp; callers must use {@link #insertIfAbsent} instead. */
 	@Transactional
 	@Modifying

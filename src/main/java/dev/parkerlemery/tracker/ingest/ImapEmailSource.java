@@ -157,6 +157,7 @@ public class ImapEmailSource implements EmailSource {
 
 		Instant now = clock.instant();
 		List<EmailMessage> messages = new ArrayList<>(batch.size());
+		List<EmailMessage> unreadable = new ArrayList<>();
 		long lastUid = after;
 		int skipped = 0;
 		for (Message m : batch) {
@@ -169,8 +170,9 @@ public class ImapEmailSource implements EmailSource {
 					// a lost connection, not a bad email: fail the whole batch so the cursor does not move
 					throw new IllegalStateException("IMAP connection lost while reading '" + mail.folder() + "'", ex);
 				}
-				log.warn("Skipping unreadable email uid={} in folder {} ({})", uid, mail.folder(),
+				log.warn("Unreadable email uid={} in folder {} ({}); stored for review", uid, mail.folder(),
 						ex.getClass().getSimpleName());
+				unreadable.add(MimeMessages.placeholder((MimeMessage) m, uid, now));
 				skipped++;
 			}
 			lastUid = uid;
@@ -180,7 +182,7 @@ public class ImapEmailSource implements EmailSource {
 			throw new IllegalStateException("IMAP connection lost while reading '" + mail.folder() + "'");
 		}
 		return new FetchResult(messages, new SyncCursor(uidValidity, lastUid), matching.length <= limit,
-				skipped);
+				skipped, unreadable);
 	}
 
 	/**
