@@ -3,8 +3,10 @@ package dev.parkerlemery.tracker.ingest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -17,10 +19,10 @@ import org.springframework.stereotype.Component;
  * we'll reach out to schedule an interview", "unfortunately we can't respond to every applicant") skip a match
  * whose sentence is conditional or generic.
  * <p>
- * A safety net sits on top of the rules: when APPLIED wins but the email contains any rejection vocabulary ("regret",
- * "other candidates", "not selected", "won't move forward"…), APPLIED is capped below the confidence threshold so the
- * email goes to review. A rejection worded in a way no reject rule knows is then never silently recorded as a
- * confirmation.
+ * A safety net sits on top of the rules: when APPLIED or IGNORE wins but the email contains any rejection
+ * vocabulary ("regret", "other candidates", "not selected", "won't move forward"…), its confidence is capped below the
+ * threshold so the email goes to review. A rejection worded in a way no reject rule knows is then never silently recorded as a
+ * confirmation or dismissed as a posting.
  */
 @Component
 public class RuleClassifier implements EmailClassifier {
@@ -35,17 +37,22 @@ public class RuleClassifier implements EmailClassifier {
 	private static final Classification BULK_POSTING = new Classification(DetectedStatus.IGNORE, 0.90,
 			"ignore-bulk-posting");
 
-	/** APPLIED confidence when the email also contains rejection vocabulary: below {@link #CONFIDENT}. */
+	/** APPLIED or IGNORE confidence when the email also contains rejection vocabulary: below {@link #CONFIDENT}. */
 	static final double REJECTION_SIGNAL_CAP = 0.85;
+
+	/** The statuses that would silently lose a rejection the rules missed (linked as a confirmation, or dismissed). */
+	private static final Set<DetectedStatus> CAPPED_STATUSES = EnumSet.of(DetectedStatus.APPLIED,
+			DetectedStatus.IGNORE);
 
 	private static final String CAPPED_SUFFIX = "+reject-signal";
 
 	/**
 	 * Rejection vocabulary, checked anywhere in the subject and body with no guards. It never decides a status; it only
-	 * keeps APPLIED from being confident.
+	 * keeps APPLIED and IGNORE from being confident. "Stand out from other applicants" is stock job-alert wording, not
+	 * a decision.
 	 */
 	private static final Pattern REJECTION_SIGNAL = compile("\\bregret(?:s|ful|fully|tably|table)?\\b|\\bunfortunately\\b"
-			+ "|\\b(?:other|another|different|stronger) (?:candidates?|applicants?)\\b|\\bnot (?:been )?selected\\b"
+			+ "|(?<!\\bstand\\sout\\sfrom\\s)\\b(?:other|another|different|stronger) (?:candidates?|applicants?)\\b|\\bnot (?:been )?selected\\b"
 			+ "|\\b(?:position|role|opening|vacancy) (?:has been|have been|was|is) (?:now )?filled\\b"
 			+ "|\\bdecided not to\\b|\\b(?:will not|won't) be (?:moving|proceeding|advancing|continuing)\\b");
 
@@ -58,8 +65,12 @@ public class RuleClassifier implements EmailClassifier {
 	/** Words that make a bulk email look like a posting or careers newsletter. */
 	private static final Pattern BULK_WORDS = compile("\\b(?:apply|jobs|positions|openings|hiring)\\b");
 
-	/** After a negated step, these make it a pending condition rather than a decision. */
-	private static final String PENDING_CONDITION = "\\b(?:until|unless|without)\\b";
+	/**
+	 * Directly after a negated step, these make it a pending condition rather than a decision ("we cannot move forward
+	 * with your application until…"). Later in the sentence they belong to another clause ("…, though we will keep
+	 * your resume on file unless…").
+	 */
+	private static final String PENDING_CONDITION = "\\A[\\s,]*(?:until|unless|without)\\b";
 
 	private static final List<Rule> RULES = List.of(
 			new Rule("reject-strong", DetectedStatus.REJECTED, 0.95, Guard.STRONG_REJECTION, List.of(
@@ -137,9 +148,13 @@ public class RuleClassifier implements EmailClassifier {
 	private static final Pattern GENERIC_PLURAL = compile(
 			"\\b(?:shortlisted|selected|qualified|successful|top) (?:candidates|applicants)\\b|\\b(?:candidates|applicants) will\\b");
 
-	/** The reader as one of the plural ("as one of our top candidates"): not applicants in general. */
+	/**
+	 * The reader as one of the plural ("as one of our top candidates", "you are among our top candidates"): not
+	 * applicants in general. Without "as" or "you are" it is still general ("only one of the shortlisted candidates
+	 * will be invited").
+	 */
 	private static final Pattern ADDRESSED_PLURAL = compile(
-			"\\b(?:one of|among) (?:our|the) (?:shortlisted |selected |qualified |successful |top )?(?:candidates|applicants)\\b");
+			"\\b(?:as|you are|you're|you were) (?:one of|among) (?:our|the) (?:shortlisted |selected |qualified |successful |top )?(?:candidates|applicants)\\b");
 
 	/** Before a status statement, these negate it ("we will never extend an offer without an interview"). */
 	private static final Pattern NEGATION = compile("\\b(?:never|not|no|without|won't|will not)\\b");
@@ -180,12 +195,13 @@ public class RuleClassifier implements EmailClassifier {
 		boolean anyStatus = best.keySet().stream().anyMatch(s -> s != DetectedStatus.IGNORE);
 		boolean confidentIgnore = result.status() == DetectedStatus.IGNORE && result.confidence() >= CONFIDENT;
 		if (email.bulk() && !anyStatus && !confidentIgnore && BULK_WORDS.matcher(text).find()) {
-			return BULK_POSTING;
+			result = BULK_POSTING;
 		}
-		// The safety net: never let a rejection the rules missed pass as a confident confirmation.
-		if (result.status() == DetectedStatus.APPLIED && result.confidence() > REJECTION_SIGNAL_CAP
+		// The safety net: never let a rejection the rules missed pass as a confident confirmation or be dismissed as
+		// a posting. It only lowers confidence and never changes the status.
+		if (CAPPED_STATUSES.contains(result.status()) && result.confidence() > REJECTION_SIGNAL_CAP
 				&& hasRejectionSignal(text, sentenceEnds)) {
-			return new Classification(DetectedStatus.APPLIED, REJECTION_SIGNAL_CAP, result.rule() + CAPPED_SUFFIX);
+			return new Classification(result.status(), REJECTION_SIGNAL_CAP, result.rule() + CAPPED_SUFFIX);
 		}
 		return result;
 	}

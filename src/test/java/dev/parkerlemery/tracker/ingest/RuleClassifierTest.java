@@ -394,13 +394,56 @@ class RuleClassifierTest {
 	}
 
 	@Test
-	void safetyNetOnlyCapsApplied() {
+	void safetyNetOnlyCapsAppliedAndIgnore() {
 		assertThat(classify("Interview", "We regret the delay. We'd like to schedule a call with you."))
 			.isEqualTo(new Classification(DetectedStatus.INTERVIEW, 0.92, "interview-invite"));
 		assertThat(classify("Update", "Unfortunately, we have decided to move forward with other candidates."))
 			.isEqualTo(new Classification(DetectedStatus.REJECTED, 0.95, "reject-strong"));
 		assertThat(classifier.classify(EmailFixtures.load("rejection-unfortunately-only.eml")))
 			.isEqualTo(new Classification(DetectedStatus.REJECTED, 0.80, "reject-weak"));
+	}
+
+	@Test
+	void decidedRejectionWithALaterUnlessIsStillARejection() {
+		Classification result = classify("Update from Lumora",
+				"Hi Parker, we will not be moving forward with your application at this time, though we will keep your resume on file unless you tell us otherwise. Check out similar roles on our careers page.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	/** Ruling M2-R14: an uncaught rejection that also reads like a posting is held for review, not dismissed. */
+	@Test
+	void safetyNetSendsAnUncaughtRejectionThatLooksLikeAPostingToReview() {
+		assertThat(classify("Backend Engineer at Lumora",
+				"Thank you for your time. The team chose another applicant. In the meantime, apply now for similar roles."))
+			.isEqualTo(new Classification(DetectedStatus.IGNORE, 0.85, "ignore-job-posting+reject-signal"));
+
+		EmailMessage bulk = new EmailMessage("<t@x>", "news@example.com", null, "Lumora update", Instant.EPOCH,
+				"We regret to share that the team went another way. See open jobs on our site.", true);
+		assertThat(classifier.classify(bulk))
+			.isEqualTo(new Classification(DetectedStatus.IGNORE, 0.85, "ignore-bulk-posting+reject-signal"));
+	}
+
+	/** Postings and alerts without rejection vocabulary keep their confident IGNORE. */
+	@ParameterizedTest
+	@ValueSource(strings = { "linkedin-application-viewed.eml", "linkedin-job-alert.eml",
+			"company-new-position-alert.eml", "linkedin-company-is-hiring.eml", "indeed-recommended-jobs.eml",
+			"bulk-careers-digest.eml", "bulk-newsletter-interview-tips.eml" })
+	void plainIgnoreKeepsItsConfidence(String file) {
+		Classification result = classifier.classify(EmailFixtures.load(file));
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.IGNORE);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+		assertThat(result.rule()).doesNotEndWith("+reject-signal");
+	}
+
+	@Test
+	void onlyOneOfTheShortlistedCandidatesIsNotAnInvitation() {
+		Classification result = classify("Thank you for applying",
+				"Thank you for applying. Only one of the shortlisted candidates will be invited to interview.");
+
+		assertThat(result.status()).isNotEqualTo(DetectedStatus.INTERVIEW);
 	}
 
 	private Classification classify(String subject, String body) {
