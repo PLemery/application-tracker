@@ -115,6 +115,29 @@ class SenderRulesTest {
 		assertThat(inbox.senderRules(owner)).isEmpty();
 	}
 
+	/** sender_rules(from_name) is in a btree unique index too: a hostile display name is capped when parsed. */
+	@Test
+	void longDisplayNameCanBeSavedAsAnIgnoreRule() {
+		long u = testUsers.create().id();
+		StringBuilder name = new StringBuilder();
+		while (name.length() < 10_000) {
+			name.append(UUID.randomUUID().toString().replace("-", ""));
+		}
+		String eml = ("From: \"" + name + "\" <jobs@hostile.example>\r\nSubject: Hi\r\n"
+				+ "Date: Wed, 02 Dec 2026 10:00:00 +0000\r\nMessage-ID: <long-name@hostile.example>\r\n"
+				+ "Content-Type: text/plain\r\n\r\nHello.\r\n");
+		EmailMessage parsed = MimeMessages.parse(
+				new java.io.ByteArrayInputStream(eml.getBytes(java.nio.charset.StandardCharsets.UTF_8)), clock.instant());
+		long email = pending(u, parsed.fromAddress(), parsed.fromName());
+
+		inbox.dismiss(u, email, true);
+
+		assertThat(inbox.senderRules(u)).singleElement().satisfies(r -> {
+			assertThat(r.fromName()).hasSize(300);
+			assertThat(r.action()).isEqualTo(SenderRuleAction.IGNORE);
+		});
+	}
+
 	private long pending(long userId, String fromAddress, String fromName) {
 		EmailMessage m = new EmailMessage("<" + UUID.randomUUID() + "@test.local>", fromAddress, fromName,
 				"Your application", SENT_AT, "Thanks for your interest.", false);

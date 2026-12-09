@@ -348,6 +348,49 @@ class MimeMessagesTest {
 		assertThat(m.bulk()).isFalse();
 	}
 
+	/** Message-ID sits in a btree unique index (rows over ~2704 bytes are refused): a long one is hashed. */
+	@Test
+	void longMessageIdIsReplacedByItsHash() throws Exception {
+		String longId = "<" + "a".repeat(300) + "@hostile.example>";
+		EmailMessage m = parse(withMessageId(longId));
+
+		String expected = "<sha256-" + java.util.HexFormat.of()
+			.formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(longId.getBytes(StandardCharsets.UTF_8)))
+				+ ">";
+		assertThat(m.messageId()).isEqualTo(expected);
+		assertThat(parse(withMessageId("<" + "b".repeat(230) + "@x.example>")).messageId())
+			.isEqualTo("<" + "b".repeat(230) + "@x.example>");
+	}
+
+	@Test
+	void capsSubjectFromNameAndFromAddress() {
+		EmailMessage m = parse("""
+				From: "%s" <%s@acme.example>
+				Subject: %s
+				Date: Sat, 05 Dec 2026 09:30:00 +0000
+				Message-ID: <caps@acme.example>
+				Content-Type: text/plain
+
+				Hello.
+				""".formatted("N".repeat(1000), "a".repeat(1000), "S".repeat(5000)));
+
+		assertThat(m.subject()).hasSize(1000);
+		assertThat(m.fromName()).hasSize(300);
+		assertThat(m.fromAddress()).hasSize(320).startsWith("aaa");
+	}
+
+	private static String withMessageId(String id) {
+		return """
+				From: jobs@acme.example
+				Subject: Hello
+				Date: Sat, 05 Dec 2026 09:30:00 +0000
+				Message-ID: %s
+				Content-Type: text/plain
+
+				Hello.
+				""".formatted(id);
+	}
+
 	private static String withHeader(String header) {
 		return """
 				From: Job Alerts <alerts@jobs.example>

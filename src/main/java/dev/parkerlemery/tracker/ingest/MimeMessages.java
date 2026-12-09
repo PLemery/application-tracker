@@ -38,6 +38,19 @@ final class MimeMessages {
 
 	static final int MAX_BODY_CHARS = 20_000;
 
+	/**
+	 * Longest Message-ID stored as is; a longer one is replaced by its hash. It sits in a btree unique index, and
+	 * Postgres refuses an index row over about 2704 bytes, so one hostile email would otherwise wedge every fetch.
+	 */
+	static final int MAX_MESSAGE_ID_CHARS = 250;
+
+	static final int MAX_SUBJECT_CHARS = 1000;
+
+	/** {@code sender_rules (from_address, from_name)} is a btree unique index too. */
+	static final int MAX_FROM_NAME_CHARS = 300;
+
+	static final int MAX_FROM_ADDRESS_CHARS = 320;
+
 	/** Guards against maliciously deep multipart nesting. */
 	private static final int MAX_DEPTH = 20;
 
@@ -73,9 +86,11 @@ final class MimeMessages {
 		try {
 			InternetAddress from = firstFrom(message);
 			String fromAddress = from == null || isBlank(from.getAddress()) ? "unknown"
-					: clean(from.getAddress()).strip().toLowerCase(Locale.ROOT);
-			String fromName = from == null || isBlank(from.getPersonal()) ? null : clean(from.getPersonal()).strip();
-			String subject = message.getSubject() == null ? "" : clean(message.getSubject()).strip();
+					: truncate(clean(from.getAddress()).strip().toLowerCase(Locale.ROOT), MAX_FROM_ADDRESS_CHARS);
+			String fromName = from == null || isBlank(from.getPersonal()) ? null
+					: truncate(clean(from.getPersonal()).strip(), MAX_FROM_NAME_CHARS);
+			String subject = message.getSubject() == null ? ""
+					: truncate(clean(message.getSubject()).strip(), MAX_SUBJECT_CHARS);
 			return new EmailMessage(messageId(message), fromAddress, fromName, subject, sentAt(message, now),
 					body(message), isBulk(message));
 		}
@@ -129,10 +144,20 @@ final class MimeMessages {
 	private static String messageId(MimeMessage message) throws MessagingException {
 		String id = message.getMessageID();
 		if (!isBlank(id)) {
-			return clean(id).strip();
+			String cleaned = clean(id).strip();
+			return cleaned.length() > MAX_MESSAGE_ID_CHARS ? "<sha256-" + sha256(cleaned) + ">" : cleaned;
 		}
 		String key = String.join("\n", raw(message, "From"), raw(message, "Date"), raw(message, "Subject"));
 		return "<synthetic-" + sha256(key) + ">";
+	}
+
+	/** At most {@code max} chars, never splitting a surrogate pair. */
+	static String truncate(String s, int max) {
+		if (s.length() <= max) {
+			return s;
+		}
+		int end = Character.isHighSurrogate(s.charAt(max - 1)) ? max - 1 : max;
+		return s.substring(0, end);
 	}
 
 	private static String raw(MimeMessage message, String header) throws MessagingException {

@@ -558,6 +558,28 @@ class EmailProcessorTest {
 		assertThat(reload(u, email).getNote()).isEqualTo("Not sure what this email means");
 	}
 
+	/** A hostile 10 KB Message-ID (incompressible) still stores through the unique index and processes. */
+	@Test
+	void hugeMessageIdIsStoredAndProcessed() {
+		long u = user();
+		StringBuilder id = new StringBuilder("<");
+		while (id.length() < 10_000) {
+			id.append(java.util.UUID.randomUUID().toString().replace("-", ""));
+		}
+		id.append("@hostile.example>");
+		String eml = ("From: Someone <someone@hostile.example>\r\nSubject: Weekend plans\r\n"
+				+ "Date: Wed, 02 Dec 2026 10:00:00 +0000\r\nMessage-ID: " + id + "\r\nContent-Type: text/plain\r\n\r\n"
+				+ "Hi Parker, are you free on Saturday?\r\n");
+		EmailMessage message = MimeMessages.parse(
+				new java.io.ByteArrayInputStream(eml.getBytes(java.nio.charset.StandardCharsets.UTF_8)), clock.instant());
+		long email = store(u, message);
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(reload(u, email).getMessageId()).startsWith("<sha256-");
+		// The same message again is deduplicated by the hashed id.
+		assertThat(emails.insertIfAbsent(u, message, clock.instant())).isFalse();
+	}
+
 	private long user() {
 		return testUsers.create().id();
 	}
