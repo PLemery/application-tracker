@@ -109,7 +109,7 @@ class InboxPageTest {
 
 		MvcTestResult empty = get(testUsers.create(), "/inbox");
 		assertThat(empty).hasStatusOk();
-		assertThat(empty).bodyText().contains("Nothing to review. New emails are checked every 30 minutes.");
+		assertThat(empty).bodyText().contains("Nothing to review. New emails are checked every 2 hours.");
 	}
 
 	@Test

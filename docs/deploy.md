@@ -267,7 +267,7 @@ month, shared by all its free web services, and a service uses hours only while 
 already runs two other free bots. If the three together use up the 750 hours, **Render suspends every free
 web service in the workspace (all three) until the 1st of the next month**. With only demo-reset (every 6 hours, ~15 minutes awake
 each) this app used about 30 hours a month. **With `email-check` every 2 hours it is woken 12 times a day and stays up ~15–20 minutes after each
-call: about 95 hours a month** (every 30 minutes would be ~360–400 hours, close to half the shared pool,
+call: about 90–120 hours a month, ~120–150 with demo-reset** (every 30 minutes would be ~360–400 hours, close to half the shared pool,
 which is why it runs every 2 hours). Check the workspace's usage under
 Billing → Monthly included usage after the first week. If it's tight, make `email-check` less frequent (edit
 its cron in `.github/workflows/jobs.yml`, e.g. `15 */6 * * *` for every 6 hours; the job catches up on whatever arrived

@@ -29,7 +29,7 @@
   </ul>
 
   <div th:if="${items.isEmpty() and tab == 'review'}" class="app-empty">
-    <p>Nothing to review. New emails are checked every 30 minutes.</p>
+    <p>Nothing to review. New emails are checked every 2 hours.</p>
   </div>
   <div th:if="${items.isEmpty() and tab == 'handled'}" class="app-empty">
     <p>No handled emails yet.</p>
