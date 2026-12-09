@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<!--/*
+  One email's page, and the fragments the inbox list and its htmx actions use:
+  - item: an email. Pending: what was detected, the body, the "Apply to an application" and
+    "Create a new application" forms and Dismiss. Handled: its outcome and, where allowed, Reopen.
+    Needs `item`, `options` (all the user's applications), `statuses`; `itemError` shows an action's error.
+  - result: the one-line result that replaces an item after an htmx action (`result`, InboxPageController.Result).
+  Email content is untrusted: everything from it is shown with th:text / th:value only (escaped).
+  No inline scripts or styles (CSP).
+*/-->
+<head th:replace="~{layout :: head('Inbox')}"></head>
+<body>
+<nav th:replace="~{layout :: nav}"></nav>
+<main class="container app-inbox">
+  <div th:replace="~{layout :: flash}"></div>
+  <p><a th:href="@{/inbox}">← Inbox</a></p>
+
+  <article th:fragment="item" th:id="${'inbox-item-' + item.id()}" class="app-inbox-item"
+           th:with="detected=${item.detectedStatus() == null ? null : item.detectedStatus().toStatus().orElse(null)},
+                    pending=${item.state().name() == 'PENDING_REVIEW'},
+                    subject=${#strings.isEmpty(item.subject()) ? '(no subject)' : item.subject()}">
+    <header>
+      <h2 class="app-inbox-subject" th:if="${itemPage == true}" th:text="${subject}">Your application</h2>
+      <h2 class="app-inbox-subject" th:unless="${itemPage == true}">
+        <a th:href="@{/inbox/{id}(id=${item.id()})}" th:text="${subject}">Your application</a>
+      </h2>
+      <p class="app-inbox-meta">
+        <span th:if="${item.fromName()}" th:text="${item.fromName()}">Lumora Recruiting</span>
+        <span class="app-muted" th:text="${item.fromAddress()}">jobs@lumora.example</span>
+        <span class="app-muted" th:text="${@dateFormats.dateTime(item.receivedAt(), userZone)}">Nov 20, 2026, 3:30 PM</span>
+      </p>
+    </header>
+
+    <p class="app-flash-error" role="alert" th:if="${itemError}" th:text="${itemError}">This email was already handled</p>
+
+    <!--/* Pending: what the classifier read and why it needs a decision. */-->
+    <p th:if="${pending}" class="app-inbox-detected">
+      <span class="app-muted">Looks like</span>
+      <span th:if="${detected}" th:class="${'app-badge status-' + #strings.toLowerCase(detected.name())}"
+            th:text="${detected.label()}">Rejected</span>
+      <span th:unless="${detected}" th:text="${item.detectedStatus() != null and item.detectedStatus().name() == 'IGNORE'}
+            ? 'Not a status update' : 'Unclear'">Unclear</span>
+      <span class="app-muted" th:if="${item.confidence() != null}"
+            th:text="${item.confidence().movePointRight(2).intValue() + '% confidence'}">85% confidence</span>
+    </p>
+    <p th:if="${pending and item.note() != null}" class="app-muted" th:text="${item.note()}">Not sure what this email means</p>
+
+    <!--/* Handled: the outcome, the application it is linked to, and Reopen where the service allows it. */-->
+    <div th:unless="${pending}" class="app-item-head">
+      <span class="app-tag" th:switch="${item.state().name()}">
+        <th:block th:case="'AUTO_APPLIED'">Applied automatically</th:block>
+        <th:block th:case="'LINKED'">Linked</th:block>
+        <th:block th:case="'IGNORED'">Ignored</th:block>
+        <th:block th:case="'ACCEPTED'">Accepted</th:block>
+        <th:block th:case="'DISMISSED'">Dismissed</th:block>
+        <th:block th:case="*">Received</th:block>
+      </span>
+      <span th:if="${item.note()}" th:text="${item.note()}">Accepted: Moved to Rejected</span>
+      <a th:if="${item.applicationId() != null and item.applicationLabel() != null}"
+         th:href="@{/applications/{id}(id=${item.applicationId()})}" th:text="${item.applicationLabel()}">Lumora — Backend Engineer</a>
+      <form th:if="${ {'LINKED', 'IGNORED', 'DISMISSED'}.contains(item.state().name()) }"
+            class="app-inline-form" th:action="@{/inbox/{id}/reopen(id=${item.id()})}" method="post"
+            th:attr="hx-post=@{/inbox/{id}/reopen(id=${item.id()})}" hx-target="closest article" hx-swap="outerHTML">
+        <button type="submit" class="secondary outline app-small">Reopen</button>
+      </form>
+    </div>
+
+    <details class="app-inbox-body" th:open="${itemPage == true}">
+      <summary>Email text</summary>
+      <p class="app-pre-wrap" th:text="${item.bodyText()}">Thanks for your interest.</p>
+    </details>
+
+    <div th:if="${pending}" class="app-inbox-forms">
+      <form class="app-form" th:action="@{/inbox/{id}/accept(id=${item.id()})}" method="post"
+            th:attr="hx-post=@{/inbox/{id}/accept(id=${item.id()})}" hx-target="closest article" hx-swap="outerHTML"
+            th:with="candidateIds=${item.candidates().![applicationId()]},
+                     selectedApp=${item.applicationId() != null ? item.applicationId()
+                                   : (item.candidates().isEmpty() ? null : item.candidates().get(0).applicationId())}">
+        <h3>Apply to an application</h3>
+        <label>
+          Application
+          <select name="applicationId" required>
+            <option value="">Choose an application</option>
+            <optgroup th:unless="${item.candidates().isEmpty()}" label="Suggested">
+              <option th:each="c : ${item.candidates()}" th:value="${c.applicationId()}" th:selected="${c.applicationId() == selectedApp}" th:text="${c.label()}">Lumora — Backend Engineer</option>
+            </optgroup>
+            <!--/* Candidates are the user's own existing applications, so they are a subset of options. */-->
+            <optgroup th:if="${options.size() > candidateIds.size()}" label="All applications">
+              <th:block th:each="o : ${options}" th:unless="${candidateIds.contains(o.applicationId())}">
+                <option th:value="${o.applicationId()}" th:selected="${o.applicationId() == selectedApp}" th:text="${o.label()}">Quillstone — Data Engineer</option>
+              </th:block>
+            </optgroup>
+          </select>
+        </label>
+        <label>
+          Status
+          <select name="status">
+            <option value="">No status change</option>
+            <option th:each="s : ${statuses}" th:value="${s.name()}" th:selected="${s == detected}"
+                    th:text="${s.label()}">Rejected</option>
+          </select>
+        </label>
+        <button type="submit" class="app-auto">Apply</button>
+      </form>
+
+      <form class="app-form" th:action="@{/inbox/{id}/accept(id=${item.id()})}" method="post"
+            th:attr="hx-post=@{/inbox/{id}/accept(id=${item.id()})}" hx-target="closest article" hx-swap="outerHTML">
+        <h3>Create a new application</h3>
+        <div class="grid">
+          <label>
+            Company
+            <input type="text" name="newCompanyName" required maxlength="200" th:value="${item.extractedCompany()}">
+          </label>
+          <label>
+            Title
+            <input type="text" name="newTitle" required maxlength="200" th:value="${item.extractedTitle()}">
+          </label>
+        </div>
+        <label>
+          Status
+          <select name="status">
+            <option th:each="s : ${statuses}" th:value="${s.name()}" th:selected="${detected != null ? s == detected : s.name() == 'APPLIED'}" th:text="${s.label()}">Applied</option>
+          </select>
+        </label>
+        <button type="submit" class="secondary app-auto">Create application</button>
+      </form>
+    </div>
+
+    <footer th:if="${pending}">
+      <form class="app-inline-form" th:action="@{/inbox/{id}/dismiss(id=${item.id()})}" method="post"
+            th:attr="hx-post=@{/inbox/{id}/dismiss(id=${item.id()})}" hx-target="closest article" hx-swap="outerHTML">
+        <button type="submit" class="secondary outline app-auto">Dismiss</button>
+      </form>
+    </footer>
+  </article>
+
+  <!--/* Only after an htmx action (result is null on this page). Undo is a plain post: it goes to the
+         application's page, which shows "Change undone". */-->
+  <article th:fragment="result" th:if="${result != null}" th:id="${'inbox-item-' + result.emailId()}"
+           class="app-inbox-item app-inbox-result">
+    <div class="app-panel-message-row">
+      <p class="app-panel-message" role="status" th:text="${result.message()}">Moved Lumora — Backend Engineer to Rejected.</p>
+      <a th:if="${result.applicationId() != null}" th:href="@{/applications/{id}(id=${result.applicationId()})}">View application</a>
+      <form th:if="${result.undo()}" class="app-inline-form"
+            th:action="@{/applications/{id}/status/undo(id=${result.applicationId()})}" method="post">
+        <button type="submit" class="secondary outline app-panel-undo">Undo</button>
+      </form>
+    </div>
+    <span th:replace="~{layout :: inbox-count}"></span>
+  </article>
+</main>
+<footer th:replace="~{layout :: footer}"></footer>
+</body>
+</html>

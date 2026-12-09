@@ -25,6 +25,8 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester.MockMvcRequest
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import dev.parkerlemery.tracker.IntegrationTest;
+import dev.parkerlemery.tracker.ingest.AcceptCommand;
+import dev.parkerlemery.tracker.ingest.InboxService;
 import dev.parkerlemery.tracker.common.ApiExceptionHandler;
 import dev.parkerlemery.tracker.companies.ContactRequest;
 import dev.parkerlemery.tracker.companies.ContactService;
@@ -60,6 +62,9 @@ class ApplicationDetailPageTest {
 
 	@Autowired
 	JdbcClient jdbc;
+
+	@Autowired
+	InboxService inbox;
 
 	private long create(TestUser u, ApplicationStatus status) {
 		return create(u, status, null, null, null, null, null);
@@ -445,6 +450,44 @@ class ApplicationDetailPageTest {
 		long emailRow = statuses.history(u.id(), id).get(1).id();
 		assertThat(timelineRow(body, emailRow)).contains("by email");
 		assertThat(timelineRow(body, statuses.history(u.id(), id).get(0).id())).doesNotContain("by ");
+	}
+
+	@Test
+	void detailPageListsLinkedEmailsAndLinksTimelineTag() {
+		TestUser u = testUsers.create("UTC");
+		long id = create(u, ApplicationStatus.APPLIED);
+		// recordOutcome is package-private to ingest, so the pending row is inserted directly. It arrives after the
+		// application was created, so accepting it may move the status.
+		long emailId = jdbc.sql("""
+				INSERT INTO inbound_emails (user_id, message_id, from_address, from_name, subject, received_at,
+				  body_text, state, detected_status, confidence, application_id, note, fetched_at, processed_at)
+				VALUES (:user, :msg, 'jobs@stripe.example', 'Stripe', '<b>Update</b> on your application',
+				  clock_timestamp(), 'Sorry.', 'PENDING_REVIEW', 'REJECTED', 0.85, :app, 'Not sure',
+				  clock_timestamp(), clock_timestamp())
+				RETURNING id""")
+			.param("user", u.id())
+			.param("msg", "<" + UUID.randomUUID() + "@test.local>")
+			.param("app", id)
+			.query(Long.class)
+			.single();
+		inbox.accept(u.id(), emailId, new AcceptCommand(id, ApplicationStatus.REJECTED, null, null));
+
+		String body = body(get(u, "/applications/" + id));
+		long emailRow = statuses.history(u.id(), id).get(1).id();
+		assertThat(timelineRow(body, emailRow))
+			.containsPattern("<a class=\"app-tag\" href=\"/inbox/" + emailId + "\">by email</a>");
+		assertThat(body).contains("id=\"emails-heading\"")
+			.containsPattern("<a href=\"/inbox/" + emailId + "\">&lt;b&gt;Update&lt;/b&gt; on your application</a>")
+			.contains(LocalDate.now(ZoneId.of("UTC")).format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)))
+			.contains("Accepted: Moved to Rejected")
+			.doesNotContain("<b>Update</b>");
+
+		// No linked email: the section says so, and a tag without an email is plain text.
+		long other = create(u, ApplicationStatus.APPLIED);
+		statuses.applyAutomated(u.id(), other, ApplicationStatus.REJECTED, ChangedBy.EMAIL, null, null);
+		String otherBody = body(get(u, "/applications/" + other));
+		assertThat(otherBody).contains("No emails linked yet.")
+			.containsPattern("<span class=\"app-tag\">by email</span>");
 	}
 
 	@Test

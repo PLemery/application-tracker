@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<!--/*
+  The inbox: emails waiting for review (oldest first) or handled ones (newest first). Each email is
+  the `item` fragment from inbox/item.html; its htmx actions swap only that email. No inline scripts
+  or styles (CSP).
+*/-->
+<head th:replace="~{layout :: head('Inbox')}"></head>
+<body>
+<nav th:replace="~{layout :: nav}"></nav>
+<main class="container app-inbox">
+  <div th:replace="~{layout :: flash}"></div>
+
+  <header class="app-page-header">
+    <h1>Inbox</h1>
+  </header>
+
+  <ul class="app-chips" aria-label="Inbox tabs">
+    <li>
+      <a class="app-chip" th:href="@{/inbox}" th:attr="aria-current=${tab == 'review'} ? 'true' : 'false'">
+        To review <span class="app-chip-count" th:text="${pendingInboxCount != null ? pendingInboxCount : 0}">0</span></a>
+    </li>
+    <li>
+      <a class="app-chip" th:href="@{/inbox(tab='handled')}"
+         th:attr="aria-current=${tab == 'handled'} ? 'true' : 'false'">Handled</a>
+    </li>
+  </ul>
+
+  <div th:if="${items.isEmpty() and tab == 'review'}" class="app-empty">
+    <p>Nothing to review. New emails are checked every 30 minutes.</p>
+  </div>
+  <div th:if="${items.isEmpty() and tab == 'handled'}" class="app-empty">
+    <p>No handled emails yet.</p>
+  </div>
+
+  <th:block th:each="item : ${items}">
+    <article th:replace="~{inbox/item :: item}"></article>
+  </th:block>
+</main>
+<footer th:replace="~{layout :: footer}"></footer>
+</body>
+</html>

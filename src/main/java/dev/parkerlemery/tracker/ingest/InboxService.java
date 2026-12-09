@@ -167,6 +167,22 @@ public class InboxService {
 			.toList();
 	}
 
+	/** All the user's applications as select options, by company then title (labels as in {@link InboxItem}). */
+	@Transactional(readOnly = true)
+	public List<InboxItem.CandidateView> applicationOptions(long userId) {
+		return jdbc.sql("""
+				SELECT a.id, c.name, a.title, a.status
+				  FROM applications a
+				  JOIN companies c ON c.id = a.company_id AND c.user_id = a.user_id
+				 WHERE a.user_id = :userId
+				 ORDER BY lower(c.name), lower(a.title), a.id""")
+			.param("userId", userId)
+			.query((rs, i) -> new InboxItem.CandidateView(rs.getLong("id"),
+					rs.getString("name") + " — " + rs.getString("title"),
+					ApplicationStatus.valueOf(rs.getString("status"))))
+			.list();
+	}
+
 	/**
 	 * Checks the move before calling {@code applyAutomated}: an exception thrown inside it would mark this
 	 * transaction rollback-only. Returns the outcome text.

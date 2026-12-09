@@ -112,7 +112,11 @@
                            : ${row.oldStatus().label() + ' → ' + row.newStatus().label()}">Applied → Interview</span>
             <span class="app-tag app-tag-undo" th:if="${row.undo()}">Undo</span>
             <span class="app-tag" th:if="${row.correction()}">Corrected</span>
-            <span class="app-tag" th:if="${row.changedBy().name() != 'MANUAL'}"
+            <!--/* A change caused by an email links to that email's inbox page. */-->
+            <a class="app-tag" th:if="${row.inboundEmailId() != null}"
+               th:href="@{/inbox/{id}(id=${row.inboundEmailId()})}"
+               th:text="${'by ' + #strings.toLowerCase(row.changedBy().name())}">by email</a>
+            <span class="app-tag" th:if="${row.changedBy().name() != 'MANUAL' and row.inboundEmailId() == null}"
                   th:text="${'by ' + #strings.toLowerCase(row.changedBy().name())}">by email</span>
             <span class="app-tag" th:if="${row.revertedById() != null}">undone</span>
             <form th:if="${undoableId != null and row.id() == undoableId}" class="app-inline-form"
@@ -271,6 +275,22 @@
             <button type="submit" class="app-auto">Add contact</button>
           </form>
         </details>
+      </section>
+
+      <!--/* Email subjects are untrusted text: th:text only. */-->
+      <section id="emails" aria-labelledby="emails-heading">
+        <h2 id="emails-heading">Emails</h2>
+        <p th:if="${emails.isEmpty()}" class="app-muted">No emails linked yet.</p>
+        <ul th:unless="${emails.isEmpty()}" class="app-items">
+          <li th:each="e : ${emails}">
+            <div class="app-item-head">
+              <a th:href="@{/inbox/{id}(id=${e.id()})}"
+                 th:text="${#strings.isEmpty(e.subject()) ? '(no subject)' : e.subject()}">Your application</a>
+              <span class="app-muted" th:text="${@dateFormats.date(e.receivedAt(), userZone)}">Nov 20, 2026</span>
+            </div>
+            <p class="app-muted app-item-note" th:if="${e.note()}" th:text="${e.note()}">Accepted: Moved to Rejected</p>
+          </li>
+        </ul>
       </section>
     </div>
   </div>
