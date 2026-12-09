@@ -2,18 +2,27 @@ name: Jobs
 
 # Render's free tier sleeps when idle, so the app has no in-process scheduler: this workflow
 # triggers its background jobs over HTTP (POST /internal/jobs/{name}, guarded by X-Job-Token).
+# Schedules: demo-reset every 6 hours; email-check every 30 minutes (reads the next batch of the
+# job-apps label and, once the label is read to the end, processes the stored emails).
+# Manual runs pick the job and how many times to call it in a row ("repeat", for a backfill: each
+# email-check call reads one batch); the loop stops early when a call reports 0 items.
 # Needs the repository variable APP_URL and the secret JOBS_TOKEN; skipped while APP_URL is unset.
 on:
   schedule:
     # Every 6 hours (00:00, 06:00, 12:00, 18:00 UTC): demo-reset.
     - cron: "0 */6 * * *"
-    # M2 adds an email-check entry: - cron: "*/30 * * * *"
+    # Every 30 minutes: email-check.
+    - cron: "*/30 * * * *"
   workflow_dispatch:
     inputs:
       job:
         description: Job name to trigger
         required: true
         default: demo-reset
+      repeat:
+        description: How many times to call the job in a row (max 30, for backfill)
+        required: false
+        default: "1"
 
 permissions: {}
 
@@ -25,9 +34,23 @@ jobs:
         if: ${{ vars.APP_URL != '' }}
         # Values reach the script as env vars, never interpolated into its text.
         env:
-          JOB: ${{ inputs.job || 'demo-reset' }}
+          JOB: ${{ inputs.job || (github.event.schedule == '*/30 * * * *' && 'email-check') || 'demo-reset' }}
+          REPEAT: ${{ inputs.repeat || '1' }}
           TOKEN: ${{ secrets.JOBS_TOKEN }}
           APP_URL: ${{ vars.APP_URL }}
         # Retries cover the free-tier cold start.
         run: |
-          curl --fail-with-body --retry 5 --retry-delay 20 --retry-all-errors --max-time 120 -X POST -H "X-Job-Token: $TOKEN" "$APP_URL/internal/jobs/${JOB}"
+          case "$REPEAT" in
+            ''|*[!0-9]*) echo "repeat must be a whole number" >&2; exit 1 ;;
+          esac
+          if [ "$REPEAT" -lt 1 ]; then REPEAT=1; fi
+          if [ "$REPEAT" -gt 30 ]; then REPEAT=30; fi
+          for i in $(seq 1 "$REPEAT"); do
+            body=$(curl --fail-with-body --retry 5 --retry-delay 20 --retry-all-errors --max-time 120 -X POST -H "X-Job-Token: $TOKEN" "$APP_URL/internal/jobs/${JOB}")
+            echo "Run $i/$REPEAT: $body"
+            items=$(printf '%s' "$body" | jq -r '.itemsProcessed // 0')
+            if [ "$items" = "0" ]; then
+              echo "Nothing left to do; stopping."
+              break
+            fi
+          done

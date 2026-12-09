@@ -1,0 +1,51 @@
+package dev.parkerlemery.tracker.ingest;
+
+import java.util.List;
+
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import dev.parkerlemery.tracker.jobs.TriggeredJob;
+
+/**
+ * {@code email-requeue}: sends every owner email still waiting for review ({@code PENDING_REVIEW}: the user has
+ * not accepted or dismissed it) back to {@code RECEIVED}, so the next {@code email-check} runs it through the
+ * (tuned) rules again. Returns how many were requeued.
+ */
+@Component
+class EmailRequeueJob implements TriggeredJob {
+
+	private final InboundEmailRepository emails;
+
+	private final MailOwner owner;
+
+	private final TransactionTemplate tx;
+
+	EmailRequeueJob(InboundEmailRepository emails, MailOwner owner, PlatformTransactionManager transactionManager) {
+		this.emails = emails;
+		this.owner = owner;
+		this.tx = new TransactionTemplate(transactionManager);
+	}
+
+	@Override
+	public String name() {
+		return "email-requeue";
+	}
+
+	@Override
+	public int run() {
+		return requeue(owner.requireId());
+	}
+
+	int requeue(long userId) {
+		Integer count = tx.execute(status -> {
+			List<InboundEmail> pending = emails.findByUserIdAndState(userId, InboundEmailState.PENDING_REVIEW);
+			pending.forEach(InboundEmail::requeue);
+			emails.saveAllAndFlush(pending);
+			return pending.size();
+		});
+		return count == null ? 0 : count;
+	}
+
+}

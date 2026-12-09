@@ -17,6 +17,8 @@ public interface InboundEmailRepository extends JpaRepository<InboundEmail, Long
 
 	long countByUserIdAndState(long userId, InboundEmailState state);
 
+	List<InboundEmail> findByUserIdAndState(long userId, InboundEmailState state);
+
 	/** Ids of this user's unprocessed ({@code RECEIVED}) emails, oldest first. */
 	@Query(value = """
 			SELECT id FROM inbound_emails
