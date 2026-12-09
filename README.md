@@ -343,13 +343,16 @@ Phase 2, process (only once the label has been read to the end, so a backfill is
        RuleClassifier: regex on known phrases, plus a rejection safety net (below)
   2. Extract company and title; match against my applications (company, then title)
   3. Decide:
+       sent by me (my own reply in a labelled thread)     → IGNORED ("Sent by you")
        sender I chose to ignore, nothing to act on,
          and no rejection wording                         → IGNORED
        IGNORE at ≥ 0.9                                    → IGNORED
        UNKNOWN, or below 0.9                              → PENDING_REVIEW in /inbox
        matched, already in that status                    → LINKED (no history row)
        matched, a confirmation after the app moved on     → LINKED
-       matched, email older than the app's latest change  → LINKED
+       matched, email older than the app's latest change:
+         a confirmation                                   → LINKED
+         any other status (OA, interview, rejection, …)   → PENDING_REVIEW, linked
        matched, transition not allowed                    → PENDING_REVIEW
        matched, transition allowed                        → AUTO_APPLIED (changed_by = EMAIL, dated by the email)
        several applications match                        → PENDING_REVIEW with the candidates
@@ -357,7 +360,7 @@ Phase 2, process (only once the label has been read to the end, so a backfill is
        no match otherwise                                 → PENDING_REVIEW
 ```
 
-**Rejection safety net:** if an email holds any rejection wording ("unfortunately", "regret", "other candidates", …) and the winning rule says APPLIED or IGNORE, its confidence is capped at 0.85, so it goes to `/inbox` instead of being filed as a confirmation or dropped. A confirmation whose fine print uses that wording costs one click; a rejection is never silently lost.
+**Rejection safety net:** if an email holds any rejection wording ("unfortunately", "regret", "other candidates", …) and the winning rule says anything but REJECTED (APPLIED, OA, INTERVIEW, OFFER or IGNORE), its confidence is capped at 0.85, so it goes to `/inbox` instead of being filed as a confirmation or a step ("we will not schedule an interview") or dropped. A confirmation whose fine print uses that wording costs one click; a rejection is never silently lost.
 
 **Learning from clicks:** when I dismiss an email I can tick "Always ignore emails from …", and when I accept one, "Trust … as a job sender". A rule matches the sender's address and display name together (a shared ATS address sends for every company). Ignore only applies to emails the pipeline couldn't act on anyway, never to a confident status, a detected rejection, or any email with rejection wording (the safety net's check, even when no rule could read the email); trust counts as a strong job signal and never lowers the 0.9 threshold.
 

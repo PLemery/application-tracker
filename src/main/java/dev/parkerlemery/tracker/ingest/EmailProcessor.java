@@ -5,6 +5,8 @@ import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
@@ -23,6 +25,7 @@ import dev.parkerlemery.tracker.applications.CreateApplicationCommand;
 import dev.parkerlemery.tracker.applications.FoundVia;
 import dev.parkerlemery.tracker.applications.JobApplicationService;
 import dev.parkerlemery.tracker.applications.StatusTransitions;
+import dev.parkerlemery.tracker.common.AppProperties;
 
 /**
  * Turns one stored {@code RECEIVED} email into its outcome: classify, extract, load the owner's applications,
@@ -55,6 +58,8 @@ public class EmailProcessor {
 
 	static final String NOTE_IGNORED_SENDER = "Ignored: you asked to ignore this sender";
 
+	static final String NOTE_SENT_BY_YOU = "Sent by you";
+
 	/** Statuses past {@code APPLIED}: a confirmation for one of these is old news, not a move back. */
 	private static final Set<ApplicationStatus> PAST_APPLIED = EnumSet.of(ApplicationStatus.OA,
 			ApplicationStatus.INTERVIEW, ApplicationStatus.OFFER, ApplicationStatus.REJECTED, ApplicationStatus.GHOSTED,
@@ -78,9 +83,11 @@ public class EmailProcessor {
 
 	private final Clock clock;
 
+	private final AppProperties properties;
+
 	EmailProcessor(InboundEmailRepository emails, SenderRuleRepository senderRules, EmailClassifier classifier,
 			EmailFieldExtractor extractor, EmailMatcher matcher, JobApplicationService applications,
-			ApplicationStatusService statuses, JdbcClient jdbc, Clock clock) {
+			ApplicationStatusService statuses, JdbcClient jdbc, Clock clock, AppProperties properties) {
 		this.emails = emails;
 		this.senderRules = senderRules;
 		this.classifier = classifier;
@@ -90,6 +97,7 @@ public class EmailProcessor {
 		this.statuses = statuses;
 		this.jdbc = jdbc;
 		this.clock = clock;
+		this.properties = properties;
 	}
 
 	/** Processes the email if it is {@code RECEIVED}; otherwise returns its current state and does nothing. */
@@ -100,6 +108,13 @@ public class EmailProcessor {
 			return email.getState();
 		}
 		long userId = email.getUserId();
+		// Gmail labels whole threads, so the owner's own replies land in the folder too: never employer mail.
+		if (sentByOwner(email.getFromAddress(), ownerAddresses(userId))) {
+			email.recordOutcome(InboundEmailState.IGNORED, null, null, null, null, null, null, null, NOTE_SENT_BY_YOU,
+					now());
+			emails.saveAndFlush(email);
+			return InboundEmailState.IGNORED;
+		}
 		EmailMessage message = message(email);
 
 		Classification classification = classifier.classify(message);
@@ -137,6 +152,27 @@ public class EmailProcessor {
 		email.recordOutcome(InboundEmailState.PENDING_REVIEW, null, null, null, null, null, null, null,
 				NOTE_FAILED + reason, now());
 		emails.saveAndFlush(email);
+	}
+
+	/** Whether {@code fromAddress} is one of the owner's addresses, trimmed and ignoring case. */
+	static boolean sentByOwner(String fromAddress, Collection<String> ownerAddresses) {
+		if (fromAddress == null || fromAddress.isBlank()) {
+			return false;
+		}
+		String from = fromAddress.strip();
+		return ownerAddresses.stream().anyMatch(a -> a != null && !a.isBlank() && a.strip().equalsIgnoreCase(from));
+	}
+
+	/** The mailbox login ({@code app.mail.username}), {@code app.owner-email}, and the account's own email. */
+	private List<String> ownerAddresses(long userId) {
+		List<String> addresses = new ArrayList<>();
+		if (properties.mail() != null) {
+			addresses.add(properties.mail().username());
+		}
+		addresses.add(properties.ownerEmail());
+		jdbc.sql("SELECT email FROM users WHERE id = ?").param(userId).query(String.class).optional()
+			.ifPresent(addresses::add);
+		return addresses;
 	}
 
 	/**
@@ -189,9 +225,12 @@ public class EmailProcessor {
 			return linked(appId, NOTE_MOVED_ON);
 		}
 		// Checked before applyAutomated: its own check would throw and mark this transaction rollback-only.
+		// Ruling M2-R18: only an old confirmation is just linked; an old status change (a rejection that arrived
+		// late, say) goes to review so it is never silently lost.
 		Instant sentAt = email.getReceivedAt();
 		if (statuses.latestChangeAt(userId, appId).filter(sentAt::isBefore).isPresent()) {
-			return linked(appId, NOTE_OLDER);
+			return to == ApplicationStatus.APPLIED ? linked(appId, NOTE_OLDER)
+					: new Outcome(InboundEmailState.PENDING_REVIEW, appId, null, NOTE_OLDER);
 		}
 		if (!StatusTransitions.isAllowed(current, to)) {
 			return new Outcome(InboundEmailState.PENDING_REVIEW, appId, null,

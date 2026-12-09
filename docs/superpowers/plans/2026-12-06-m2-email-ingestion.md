@@ -376,7 +376,7 @@ The decision table (`note` texts are shown in the UI; keep them):
 | 2 | status UNKNOWN or conf < 0.9 | PENDING_REVIEW | link if MATCHED; "Not sure what this email means" |
 | 3 | MATCHED, app already at target | LINKED | "Already {Status}" |
 | 4 | MATCHED, target APPLIED, app past APPLIED (OA, INTERVIEW, OFFER, REJECTED, GHOSTED, WITHDRAWN) | LINKED | "Confirmation for an application that has moved on" |
-| 5 | MATCHED, email older than `latestChangeAt` | LINKED | "Older than the application's latest change" |
+| 5 | MATCHED, email older than `latestChangeAt` | LINKED if the target is APPLIED, else PENDING_REVIEW (ruling M2-R18; link the application) | "Older than the application's latest change" |
 | 6 | MATCHED, transition allowed | AUTO_APPLIED | `applyAutomated(..., EMAIL, sentAt, emailId)`; "Moved to {Status}" |
 | 7 | MATCHED, transition not allowed | PENDING_REVIEW | "Can't move from {From} to {To} automatically" |
 | 8 | AMBIGUOUS | PENDING_REVIEW | store `candidate_ids`; "Matches more than one application" |

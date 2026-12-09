@@ -125,21 +125,89 @@ class EmailProcessorTest {
 		assertThat(historySize(u, app)).isEqualTo(1);
 	}
 
+	/** Ruling M2-R18: an older email that would change the status goes to review, linked, with the note. */
 	@Test
-	void row5EmailOlderThanTheLatestChangeIsLinked() {
+	void row5EmailOlderThanTheLatestChangeGoesToReview() {
 		long u = user();
 		long app = track(u, "Brightpath Labs", "Software Engineer, New Grad", APPLIED);
 		// Moved to OA after the rejection email was sent (Dec 4).
 		statuses.changeStatus(u, app, OA, Instant.parse("2026-12-05T08:00:00Z"), null);
 		long email = store(u, "lever-rejection.eml");
 
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getApplicationId()).isEqualTo(app);
+		assertThat(e.getNote()).isEqualTo("Older than the application's latest change");
+		assertThat(e.getDetectedStatus()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(status(u, app)).isEqualTo(OA);
+		assertThat(historySize(u, app)).isEqualTo(2);
+	}
+
+	@Test
+	void row5OldRejectionAfterALaterChangeGoesToReview() {
+		long u = user();
+		long app = track(u, "Brightpath Labs", "Software Engineer, New Grad", APPLIED);
+		statuses.changeStatus(u, app, INTERVIEW, Instant.parse("2026-12-01T09:00:00Z"), null);
+		EmailMessage rejection = EmailFixtures.load("lever-rejection.eml");
+		long email = store(u, new EmailMessage("<old-rejection@hire.lever.co>", rejection.fromAddress(),
+				rejection.fromName(), rejection.subject(), Instant.parse("2026-11-15T10:00:00Z"), rejection.bodyText(),
+				rejection.bulk()));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getApplicationId()).isEqualTo(app);
+		assertThat(e.getNote()).isEqualTo("Older than the application's latest change");
+		assertThat(status(u, app)).isEqualTo(INTERVIEW);
+		assertThat(historySize(u, app)).isEqualTo(2);
+	}
+
+	/** Row 5 keeps LINKED only for an old confirmation (target APPLIED). */
+	@Test
+	void row5OldConfirmationIsStillLinked() {
+		long u = user();
+		long app = track(u, "Brightpath Labs", "Software Engineer, New Grad", SAVED);
+		EmailMessage confirmation = EmailFixtures.load("lever-confirmation.eml");
+		long email = store(u, new EmailMessage("<old-confirmation@hire.lever.co>", confirmation.fromAddress(),
+				confirmation.fromName(), confirmation.subject(), Instant.parse("2026-10-15T10:00:00Z"),
+				confirmation.bodyText(), confirmation.bulk()));
+
 		assertThat(processor.process(email)).isEqualTo(InboundEmailState.LINKED);
 
 		InboundEmail e = reload(u, email);
 		assertThat(e.getApplicationId()).isEqualTo(app);
 		assertThat(e.getNote()).isEqualTo("Older than the application's latest change");
-		assertThat(status(u, app)).isEqualTo(OA);
-		assertThat(historySize(u, app)).isEqualTo(2);
+		assertThat(status(u, app)).isEqualTo(SAVED);
+	}
+
+	/** Gmail labels whole threads, so the owner's own replies land in the folder: never employer mail. */
+	@Test
+	void mailTheOwnerSentIsIgnored() {
+		var owner = testUsers.create();
+		long u = owner.id();
+		long app = track(u, "Lumora", "Backend Engineer", APPLIED);
+		long email = store(u, new EmailMessage("<reply-1@mail.gmail.com>", " " + owner.email().toUpperCase() + " ",
+				"Parker", "Re: Backend Engineer at Lumora", Instant.parse("2026-12-02T10:00:00Z"),
+				"Thanks! I'd love to schedule a call on Tuesday afternoon.", false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.IGNORED);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getNote()).isEqualTo("Sent by you");
+		assertThat(e.getSubject()).isEqualTo("Re: Backend Engineer at Lumora");
+		assertThat(e.getProcessedAt()).isNotNull();
+		assertThat(status(u, app)).isEqualTo(APPLIED);
+		assertThat(historySize(u, app)).isEqualTo(1);
+	}
+
+	@Test
+	void sentByOwnerComparesTrimmedAndCaseInsensitive() {
+		assertThat(EmailProcessor.sentByOwner(" Me@Gmail.com ", List.of("me@gmail.com"))).isTrue();
+		assertThat(EmailProcessor.sentByOwner("me@gmail.com", java.util.Arrays.asList(null, "", " ME@gmail.com")))
+			.isTrue();
+		assertThat(EmailProcessor.sentByOwner("jobs@lumora.example", List.of("me@gmail.com"))).isFalse();
+		assertThat(EmailProcessor.sentByOwner(null, List.of("me@gmail.com"))).isFalse();
 	}
 
 	@Test

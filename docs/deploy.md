@@ -216,7 +216,7 @@ expected.
 
 Some confirmation emails ("Thanks for applying …") carry rejection-style wording in their fine print, e.g.
 "due to the volume of applications, we unfortunately can't reply to everyone" or "if you are not selected
-…". The classifier's **rejection safety net** caps any APPLIED or IGNORE verdict at 0.85 confidence when the
+…". The classifier's **rejection safety net** caps any verdict but REJECTED (APPLIED, OA, INTERVIEW, OFFER, IGNORE) at 0.85 confidence when the
 email contains such wording, so these confirmations **always** land in `/inbox` for a one-click confirm
 instead of being applied automatically. This is on purpose: the alternative is that a real rejection that
 happens to look like a confirmation gets filed as one and silently lost. Trusting the sender in `/inbox`
