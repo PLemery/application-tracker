@@ -257,7 +257,7 @@ class EmailCheckJobTest {
 	/** Ruling M2-R18: an unreadable message reaches review as a placeholder, stored once. */
 	@Test
 	void unreadableMessageIsStoredForReviewOnce() {
-		EmailMessage placeholder = new EmailMessage("<unreadable-uid-9@imap>", "jobs@acme.example", "Acme",
+		EmailMessage placeholder = new EmailMessage("<unreadable-7-9@imap>", "jobs@acme.example", "Acme",
 				"Your application", Instant.parse("2026-12-01T10:00:00Z"), "", false);
 		EmailSource unreadable = new FixedSource(
 				new FetchResult(List.of(), new SyncCursor(7, 9), true, 1, List.of(placeholder)));
@@ -270,7 +270,7 @@ class EmailCheckJobTest {
 		assertThat(emailStates()).containsExactly(InboundEmailState.PENDING_REVIEW);
 		InboundEmail e = email("Your application");
 		assertThat(e.getNote()).isEqualTo("Couldn't read this email");
-		assertThat(e.getMessageId()).isEqualTo("<unreadable-uid-9@imap>");
+		assertThat(e.getMessageId()).isEqualTo("<unreadable-7-9@imap>");
 		assertThat(e.getFromAddress()).isEqualTo("jobs@acme.example");
 		assertThat(e.getProcessedAt()).isNotNull();
 		syncState.reset(unreadable.sourceKey());

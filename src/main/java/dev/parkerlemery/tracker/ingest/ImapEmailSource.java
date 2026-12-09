@@ -172,7 +172,7 @@ public class ImapEmailSource implements EmailSource {
 				}
 				log.warn("Unreadable email uid={} in folder {} ({}); stored for review", uid, mail.folder(),
 						ex.getClass().getSimpleName());
-				unreadable.add(MimeMessages.placeholder((MimeMessage) m, uid, now));
+				unreadable.add(MimeMessages.placeholder((MimeMessage) m, uidValidity, uid, now));
 				skipped++;
 			}
 			lastUid = uid;

@@ -199,7 +199,8 @@ class ImapEmailSourceTest {
 		assertThat(broken.sentAt()).isEqualTo(Instant.parse("2026-07-01T09:00:00Z"));
 		assertThat(broken.bodyText()).isEmpty();
 		long uid = jobApps.getMessages().getLast().getUid();
-		assertThat(result.unreadable().getLast().messageId()).isEqualTo("<unreadable-uid-" + uid + "@imap>");
+		assertThat(result.unreadable().getLast().messageId())
+			.isEqualTo("<unreadable-" + result.next().uidValidity() + "-" + uid + "@imap>");
 		assertThat(result.unreadable().getLast().subject()).isEqualTo("No id");
 	}
 

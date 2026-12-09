@@ -72,6 +72,28 @@ class EmailRequeueJobTest {
 		assertThat(states(other)).containsEntry(othersPending, InboundEmailState.PENDING_REVIEW);
 	}
 
+	/** An unreadable placeholder has no body to classify: requeuing it would only lose its note. */
+	@Test
+	void unreadablePlaceholderIsNotRequeued() {
+		long u = testUsers.create().id();
+		long pending = store(u, "<p@mail>", InboundEmailState.PENDING_REVIEW);
+		EmailMessage placeholder = new EmailMessage("<unreadable-7-9@imap>", "jobs@acme.example", "Acme", "Hello",
+				Instant.parse("2026-12-01T10:00:00Z"), "", false);
+		assertThat(emails.insertUnreadableIfAbsent(u, placeholder, clock.instant(), EmailCheckJob.NOTE_UNREADABLE))
+			.isTrue();
+		long unreadable = jdbc.sql("SELECT id FROM inbound_emails WHERE user_id = ? AND message_id = ?")
+			.params(u, placeholder.messageId())
+			.query(Long.class)
+			.single();
+
+		assertThat(job.requeue(u)).isEqualTo(1);
+
+		assertThat(states(u)).containsExactlyInAnyOrderEntriesOf(
+				Map.of(pending, InboundEmailState.RECEIVED, unreadable, InboundEmailState.PENDING_REVIEW));
+		assertThat(emails.findByIdAndUserId(unreadable, u).orElseThrow().getNote())
+			.isEqualTo("Couldn't read this email");
+	}
+
 	private long store(long userId, String messageId, InboundEmailState state) {
 		EmailMessage m = new EmailMessage(messageId, "jobs@acme.example", "Acme", "Subject " + messageId,
 				Instant.parse("2026-12-01T10:00:00Z"), "Body", false);

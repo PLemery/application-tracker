@@ -41,8 +41,12 @@ class EmailRequeueJob implements TriggeredJob {
 
 	int requeue(long userId) {
 		Integer count = tx.execute(status -> {
-			List<InboundEmail> pending = emails.findByUserIdAndStateAndReopenedAtIsNull(userId,
-					InboundEmailState.PENDING_REVIEW);
+			// An unreadable placeholder has no body to classify: requeuing it would only lose its note.
+			List<InboundEmail> pending = emails
+				.findByUserIdAndStateAndReopenedAtIsNull(userId, InboundEmailState.PENDING_REVIEW)
+				.stream()
+				.filter(e -> !EmailCheckJob.NOTE_UNREADABLE.equals(e.getNote()))
+				.toList();
 			pending.forEach(InboundEmail::requeue);
 			emails.saveAllAndFlush(pending);
 			return pending.size();

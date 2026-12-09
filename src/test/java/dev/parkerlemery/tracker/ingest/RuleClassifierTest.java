@@ -438,6 +438,36 @@ class RuleClassifierTest {
 			.isNotEqualTo(DetectedStatus.INTERVIEW);
 	}
 
+	/** A negated invitation is skipped by the rule, and it is rejection wording: the safety net caps the winner. */
+	@ParameterizedTest
+	@ValueSource(strings = { "Thank you for applying. We won't be inviting you to an interview.",
+			"Thank you for applying. We will not be scheduling an interview for this role." })
+	void negatedInvitationIsARejectionSignal(String body) {
+		Classification result = classify("Your application", body);
+
+		assertThat(result.confidence()).isLessThanOrEqualTo(0.85);
+		assertThat(result.status()).isNotEqualTo(DetectedStatus.INTERVIEW);
+	}
+
+	@Test
+	void notProgressingYourCandidacyIsARejectionSignal() {
+		Classification result = classify("Your assessment",
+				"Thank you for completing the assessment. Unfortunately your results did not meet the bar, so we won't be progressing your candidacy.");
+
+		assertThat(result.status() == DetectedStatus.REJECTED || result.confidence() <= 0.85).as(result.toString())
+			.isTrue();
+		assertThat(RuleClassifier.hasRejectionSignal(new EmailMessage("<t@x>", "a@b.example", null, "Update",
+				Instant.EPOCH, "We are not progressing your application."))).isTrue();
+	}
+
+	@Test
+	void unnegatedInvitationsKeepTheirConfidence() {
+		assertThat(classify("Interview", "Please schedule an interview, no later than Friday."))
+			.isEqualTo(new Classification(DetectedStatus.INTERVIEW, 0.92, "interview-invite"));
+		assertThat(classify("Interview", "No worries about the delay! We'd like to schedule a call."))
+			.isEqualTo(new Classification(DetectedStatus.INTERVIEW, 0.92, "interview-invite"));
+	}
+
 	/** "Pleased to offer you" needs an employment object to be an offer. */
 	@ParameterizedTest
 	@ValueSource(strings = { "We are pleased to offer you an interview for the Backend Engineer role.",

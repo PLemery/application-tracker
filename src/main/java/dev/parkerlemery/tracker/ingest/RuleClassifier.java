@@ -69,10 +69,6 @@ public class RuleClassifier implements EmailClassifier {
 			"\\b(?:other|another|different|stronger) (?:candidates?|applicants?)\\b");
 
 	/**
-	 * Directly before {@link #OTHER_APPLICANTS}, this makes it stock wording, unless the sentence negates "stand out"
-	 * ({@link #STAND_OUT_NEGATION}): "your profile did not stand out from other applicants" is a rejection.
-	 */
-	/**
 	 * "…move ahead with candidates whose experience more closely matches": rejection vocabulary, except as applicants
 	 * in general in confirmation boilerplate, as the sentence's subject ("Candidates whose experience matches will be
 	 * contacted", see {@link #GENERIC_SUBJECT}) or after a promise to contact ({@link #CONTACT_BEFORE}).
@@ -83,13 +79,23 @@ public class RuleClassifier implements EmailClassifier {
 	private static final Pattern CONTACT_BEFORE = compile(
 			"\\b(?:contact|contacted|reach out|notify|notified|invite|invited)\\b");
 
+	/**
+	 * Directly before {@link #OTHER_APPLICANTS}, this makes it stock wording, unless the sentence negates "stand out"
+	 * ({@link #STAND_OUT_NEGATION}): "your profile did not stand out from other applicants" is a rejection.
+	 */
 	private static final Pattern STAND_OUT_BEFORE = compile("\\bstand out from \\z");
 
 	private static final Pattern STAND_OUT_NEGATION = compile("\\b(?:not|never|no longer)\\b|n't\\b");
 
 	/** Progress words that are a rejection signal when their sentence also holds a {@link #NEGATOR}. */
 	private static final Pattern FORWARD = compile(
-			"\\b(?:(?:move|moves|moved|moving|go|going) (?:forward|ahead)|proceed(?:s|ed|ing)?|advanc(?:e|es|ed|ing))\\b");
+			"\\b(?:(?:move|moves|moved|moving|go|going) (?:forward|ahead)|proceed(?:s|ed|ing)?|advanc(?:e|es|ed|ing)|progress(?:es|ed|ing)?)\\b");
+
+	/**
+	 * Invitation verbs that are a rejection signal when a {@link #NEGATOR} comes before them in their sentence ("we
+	 * won't be inviting you to an interview"): the invitation rules skip such a match, and the safety net must not.
+	 */
+	private static final Pattern INVITE_VERB = compile("\\b(?:invit(?:e|es|ed|ing)|schedul(?:e|es|ed|ing))\\b");
 
 	private static final Pattern NEGATOR = compile("\\b(?:not|no|never|unable|cannot)\\b|n't\\b");
 
@@ -250,7 +256,10 @@ public class RuleClassifier implements EmailClassifier {
 		return hasRejectionSignal(text, sentenceEnds(text));
 	}
 
-	/** Rejection vocabulary anywhere, or a progress word negated in its own sentence ("we can't move forward"). */
+	/**
+	 * Rejection vocabulary anywhere, a progress word negated in its own sentence ("we can't move forward"), or an
+	 * invitation verb with a negation before it in its sentence ("we will not be scheduling an interview").
+	 */
 	private static boolean hasRejectionSignal(String text, List<Integer> sentenceEnds) {
 		if (REJECTION_SIGNAL.matcher(text).find()) {
 			return true;
@@ -271,6 +280,13 @@ public class RuleClassifier implements EmailClassifier {
 			String sentence = text.substring(sentenceStart);
 			if (!GENERIC_SUBJECT.matcher(sentence).find()
 					&& !CONTACT_BEFORE.matcher(text.substring(sentenceStart, whose.start())).find()) {
+				return true;
+			}
+		}
+		Matcher invite = INVITE_VERB.matcher(text);
+		while (invite.find()) {
+			int sentenceStart = sentenceAround(sentenceEnds, text.length(), invite.start(), invite.end())[0];
+			if (NEGATOR.matcher(text.substring(sentenceStart, invite.start())).find()) {
 				return true;
 			}
 		}

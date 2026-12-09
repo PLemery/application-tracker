@@ -102,9 +102,10 @@ final class MimeMessages {
 	/**
 	 * A stand-in for a message {@link #parse} could not read: whatever of its sender, subject, {@code Date} and
 	 * Message-ID can still be read (each on its own, capped as in {@link #parse}), and no body. Without a usable
-	 * Message-ID it gets {@code <unreadable-uid-{uid}@imap>}, so later fetches deduplicate it. Never throws.
+	 * Message-ID it gets {@code <unreadable-{uidValidity}-{uid}@imap>}, so later fetches deduplicate it (a UID is
+	 * only unique within one UIDVALIDITY). Never throws.
 	 */
-	static EmailMessage placeholder(MimeMessage message, long uid, Instant now) {
+	static EmailMessage placeholder(MimeMessage message, long uidValidity, long uid, Instant now) {
 		InternetAddress from = firstFrom(message);
 		String fromAddress = "unknown";
 		String fromName = null;
@@ -135,7 +136,7 @@ final class MimeMessages {
 		catch (MessagingException | RuntimeException ex) {
 			// keep the default
 		}
-		String messageId = "<unreadable-uid-" + uid + "@imap>";
+		String messageId = "<unreadable-" + uidValidity + "-" + uid + "@imap>";
 		try {
 			String id = message.getMessageID();
 			if (!isBlank(id)) {
