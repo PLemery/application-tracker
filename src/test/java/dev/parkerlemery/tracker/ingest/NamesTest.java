@@ -37,7 +37,8 @@ class NamesTest {
 	@ValueSource(strings = { "no-reply@greenhouse.io", "no-reply@us.greenhouse-mail.io", "a@lever.co", "a@hire.lever.co",
 			"a@ashbyhq.com", "a@smartrecruiters.com", "a@icims.com", "a@jobvite.com", "a@workablemail.com",
 			"jobs-noreply@linkedin.com", "a@indeed.com", "a@indeedemail.com", "a@hackerrank.com", "a@codesignal.com",
-			"me@gmail.com", "me@outlook.com", "me@yahoo.com" })
+			"me@gmail.com", "me@outlook.com", "me@yahoo.com", "me@icloud.com", "me@me.com", "me@hotmail.com",
+			"me@live.com", "me@proton.me", "me@protonmail.com", "me@aol.com", "me@msn.com" })
 	void senderCompanyKeyIsEmptyForAtsAndMailProviders(String from) {
 		assertThat(Names.senderCompanyKey(from)).isEmpty();
 	}

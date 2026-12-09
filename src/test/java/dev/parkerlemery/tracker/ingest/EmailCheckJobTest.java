@@ -210,6 +210,27 @@ class EmailCheckJobTest {
 		assertThat(appStatuses()).containsExactly(ApplicationStatus.APPLIED);
 	}
 
+	/** An exception message can quote the email, so the log and the note get only its first 200 chars. */
+	@Test
+	void failureMessageIsTruncatedInTheLogAndTheNote(CapturedOutput output) throws Exception {
+		String message = "boom " + "x".repeat(300) + " QUOTED-EMAIL-TAIL";
+		ApplicationDetails poisoned = mock(ApplicationDetails.class);
+		when(poisoned.id()).thenThrow(new IllegalStateException(message));
+		doAnswer(invocation -> {
+			invocation.callRealMethod();
+			return poisoned;
+		}).when(applications).createFromEmail(anyLong(), argThat(cmd -> "Fernway".equals(cmd.companyName())),
+				anyLong());
+		deliver("linkedin-easy-apply-sent.eml");
+
+		job.run();
+
+		InboundEmail poison = email("Parker, your application was sent to Fernway");
+		assertThat(poison.getNote()).isEqualTo("Couldn't process automatically: " + message.substring(0, 200));
+		assertThat(output).contains("IllegalStateException").contains(message.substring(0, 200))
+			.doesNotContain("QUOTED-EMAIL-TAIL");
+	}
+
 	@Test
 	void emptyLabelFetchesNothingAndProcessesNothing() {
 		assertThat(job.run()).isZero();

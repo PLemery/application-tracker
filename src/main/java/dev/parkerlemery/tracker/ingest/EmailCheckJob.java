@@ -28,6 +28,9 @@ class EmailCheckJob implements TriggeredJob {
 
 	static final String NOTE_UNREADABLE = "Couldn't read this email";
 
+	/** The longest exception message logged or stored in a note. */
+	static final int MAX_REASON_CHARS = 200;
+
 	private static final Logger log = LoggerFactory.getLogger(EmailCheckJob.class);
 
 	private final EmailSource source;
@@ -125,9 +128,10 @@ class EmailCheckJob implements TriggeredJob {
 				processor.process(id);
 			}
 			catch (RuntimeException ex) {
-				// Exception type and message only: never the email's content.
+				// The exception type and the first MAX_REASON_CHARS of its message. The message can quote the email
+				// (a parse or constraint error, say), so it is truncated, but some content may still appear.
 				log.warn("Email {} could not be processed automatically; sent to review ({}: {})", id,
-						ex.getClass().getSimpleName(), ex.getMessage());
+						ex.getClass().getSimpleName(), truncatedMessage(ex));
 				processor.markFailed(id, reason(ex));
 			}
 		}
@@ -135,7 +139,13 @@ class EmailCheckJob implements TriggeredJob {
 	}
 
 	private static String reason(RuntimeException ex) {
-		return ex.getMessage() == null || ex.getMessage().isBlank() ? ex.getClass().getSimpleName() : ex.getMessage();
+		String message = truncatedMessage(ex);
+		return message == null || message.isBlank() ? ex.getClass().getSimpleName() : message;
+	}
+
+	private static String truncatedMessage(RuntimeException ex) {
+		String message = ex.getMessage();
+		return message == null ? null : MimeMessages.truncate(message, MAX_REASON_CHARS);
 	}
 
 }

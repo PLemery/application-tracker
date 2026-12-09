@@ -22,7 +22,8 @@ final class Names {
 			"applytojob.com", "breezy.hr", "jazzhr.com");
 
 	/** Personal mail providers: the domain names no employer. */
-	private static final Set<String> MAIL_PROVIDER_DOMAINS = Set.of("gmail.com", "outlook.com", "yahoo.com");
+	private static final Set<String> MAIL_PROVIDER_DOMAINS = Set.of("gmail.com", "outlook.com", "yahoo.com",
+			"icloud.com", "me.com", "hotmail.com", "live.com", "proton.me", "protonmail.com", "aol.com", "msn.com");
 
 	/** Scheduling and meeting services: their invites concern a job, but the domain names no employer. */
 	private static final Set<String> SCHEDULING_DOMAINS = Set.of("calendly.com", "goodtime.io", "zoom.us");
