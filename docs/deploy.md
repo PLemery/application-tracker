@@ -6,7 +6,7 @@ Production runs on free plans only:
 |---|---|---|
 | App | Render web service, Docker runtime (`render.yaml`, region **Ohio**) | Free: 512 MB RAM, sleeps after 15 min idle |
 | Database | Neon Postgres 17, **AWS US East 2 (Ohio)** | Free |
-| Scheduled jobs | GitHub Actions `.github/workflows/jobs.yml` → `POST /internal/jobs/demo-reset` every 6 hours | Free |
+| Scheduled jobs | GitHub Actions `.github/workflows/jobs.yml` → `POST /internal/jobs/demo-reset` every 6 hours, `POST /internal/jobs/email-check` every 30 minutes | Free |
 
 The container runs Spring profile `prod` (`src/main/resources/application-prod.yml`). That profile has
 **no defaults for secrets**: the app refuses to start if `APP_JWT_SECRET` or `APP_JOBS_TOKEN` is missing or blank.
@@ -95,6 +95,17 @@ openssl rand -hex 32
 3. Actions → **Jobs** → **Run workflow** (job `demo-reset`). It should succeed (HTTP 200). Its retries cover
    the cold start. Until `APP_URL` is set the workflow skips itself.
 
+How the workflow treats the app's answers:
+
+- **2xx:** prints the response (`{"itemsProcessed": …}`); a manual run with `repeat` > 1 stops early at 0 items.
+- **409 (the job is already running):** a skip, not a failure. The run logs a notice ("… is already running;
+  skipped") and ends green, without retrying. This happens when a scheduled `email-check` lands while a
+  backfill run is still going; the next scheduled run picks up where it left off.
+- **Connection errors and 5xx:** retried (up to 5 retries, 20 s apart) to cover the cold start. If the last
+  try still fails, the run prints the server's response body and fails.
+- **Any other status (e.g. 401 for a wrong `JOBS_TOKEN`):** not retried; the run prints the response body
+  and fails.
+
 ## 5. Create Parker's account
 
 Registration is off in production. To create the one real account:
@@ -136,18 +147,112 @@ Registration is off in production. To create the one real account:
       the normal "wrong email or password", not "too many attempts". Wait 15 minutes, or redeploy, to clear
       the lock.
 
-## 7. Rotating secrets
+## 7. Email ingestion (Gmail)
+
+The app reads one Gmail label, `job-apps`, over IMAP with a Gmail **app password**, read-only: it never marks,
+moves or deletes mail. Emails it is sure about update applications on their own; everything else waits in
+`/inbox` for a one-click decision. Only Parker's account (`APP_OWNER_EMAIL`) gets mail; the demo account never
+does.
+
+### Parker's one-time setup
+
+1. Turn on Gmail **2-Step Verification**, then create an **app password** at
+   [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords). The app password goes
+   **only into Render's environment variables** (`APP_MAIL_PASSWORD`, below). Never put it in the repo, in
+   `.env.example`, in an issue or PR, or in a chat.
+2. Create the Gmail label `job-apps`.
+3. Create a filter (Gmail → Settings → Filters and Blocked Addresses → **Create a new filter**), paste the
+   search below into **Has the words**, then **Create filter** with the action **Apply the label: job-apps**,
+   and tick **Also apply filter to matching conversations**. That tick labels your past mail, which is what
+   the backfill reads.
+4. Pick the date your job search started: that is `APP_MAIL_SINCE`, the backfill start.
+
+The filter search:
+
+```
+from:(greenhouse.io OR greenhouse-mail.io OR lever.co OR ashbyhq.com OR myworkday.com OR smartrecruiters.com OR icims.com OR jobvite.com OR workablemail.com OR jobs-noreply@linkedin.com OR hackerrank.com OR codesignal.com) OR subject:("thank you for applying" OR "thanks for applying" OR "your application" OR "application received" OR "interview" OR "assessment" OR "candidate" OR "position" OR "role" OR "recruiter" OR "opportunity") OR "your candidacy" OR "talent acquisition" OR "hiring team"
+```
+
+The filter is **deliberately broad**. Missing a real rejection is worse than labelling a newsletter, and the
+app does its own checks on everything in the label: an email has to look like it's about a job (two job
+signals), a status changes on its own only at 0.9 confidence or more, and anything else goes to `/inbox`.
+Optional: if a known non-job sender keeps getting labelled, add exclusions to the end of the search, e.g.
+`-from:newsletter@example.com` or `-subject:(lease OR apartment OR rental)`. You can also tick
+"Always ignore emails from …" when you dismiss one in `/inbox`.
+
+### Render environment variables
+
+Render → the service → **Environment** (all are `sync: false` in `render.yaml`, so Render asks for them):
+
+| Variable | Value |
+|---|---|
+| `APP_MAIL_ENABLED` | `true` (the reader is off otherwise) |
+| `APP_MAIL_USERNAME` | the Gmail address |
+| `APP_MAIL_PASSWORD` | the app password from step 1 |
+| `APP_OWNER_EMAIL` | the email of Parker's tracker account (the login, not necessarily the Gmail address); must not be the demo account's |
+| `APP_MAIL_SINCE` | the backfill start, e.g. `2026-06-01` |
+
+With `APP_MAIL_ENABLED=true`, the app refuses to start in production if the username, password or owner
+email is missing. Saving the variables redeploys the service.
+
+### The backfill
+
+The scheduled `email-check` reads one batch (50 messages) per call and processes the stored emails only
+once the label has been read to the end, so a backfill is applied in date order. To read the past months
+quickly:
+
+1. Actions → **Jobs** → **Run workflow**: job `email-check`, repeat `30`.
+2. Each call logs `Run i/30: {"itemsProcessed": N}`. The run stops early when a call reports 0 items.
+3. Run it again until a run's **first** call reports 0 items: then everything since `APP_MAIL_SINCE` has
+   been read and processed.
+4. Open `/inbox` and clear the review queue.
+
+A scheduled `email-check` that overlaps a manual run gets a 409 and is skipped (see step 4 above); that's
+expected.
+
+### Confirmations that always go to `/inbox` (intended)
+
+Some confirmation emails ("Thanks for applying …") carry rejection-style wording in their fine print, e.g.
+"due to the volume of applications, we unfortunately can't reply to everyone" or "if you are not selected
+…". The classifier's **rejection safety net** caps any APPLIED or IGNORE verdict at 0.85 confidence when the
+email contains such wording, so these confirmations **always** land in `/inbox` for a one-click confirm
+instead of being applied automatically. This is on purpose: the alternative is that a real rejection that
+happens to look like a confirmation gets filed as one and silently lost. Trusting the sender in `/inbox`
+does not change this: a trusted sender only counts as a job signal and never lowers the 0.9 threshold.
+
+### Re-running review items after a rules change
+
+When the rules improve (a new deploy), emails still waiting in `/inbox` can go through them again:
+
+1. Actions → **Jobs** → **Run workflow**: job `email-requeue` (repeat `1`). It sends every email still
+   waiting for review back to `RECEIVED`, except ones you reopened yourself (those wait for you).
+2. Then run `email-check` (repeat `1`, or wait for the next scheduled run). It processes them with the new
+   rules; anything still unsure comes back to `/inbox`.
+
+Emails you already accepted or dismissed are never touched.
+
+### Rotating the app password
+
+1. Create a new app password at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords).
+2. Render → Environment: replace `APP_MAIL_PASSWORD`, save (this redeploys).
+3. Delete the old app password on the same Google page.
+4. Run `email-check` once from Actions and check it succeeds.
+
+Until step 2 is done, `email-check` fails to log in; nothing is lost, the next run after the change catches up.
+
+## 8. Rotating secrets
 
 | Secret | How | Effect |
 |---|---|---|
 | `APP_JWT_SECRET` | Render → Environment → **Generate** a new value (or paste `openssl rand -base64 48`), save. | Redeploys. Existing API tokens (JWTs) stop working; clients log in again. Web sessions also end, because the redeploy restarts the app (sessions are in memory). |
 | `APP_JOBS_TOKEN` | `openssl rand -hex 32`; set it in Render **and** in the GitHub secret `JOBS_TOKEN`. | Until both match, scheduled jobs get 401. |
 | Neon password | Neon → Roles → reset password; update `SPRING_DATASOURCE_PASSWORD` in Render. | Redeploys; the app fails its health check until the new value is in. |
+| `APP_MAIL_PASSWORD` | See "Rotating the app password" in section 7. | Redeploys; `email-check` catches up on its next run. |
 | `APP_DEMO_PASSWORD` | Set any value of 10+ characters in Render. | Render redeploys, and the app re-encodes the demo account's password on startup, so the login page's demo button works right away. The next `demo-reset` run also syncs it. |
 
 Never commit any of these. `.env` is git-ignored and `.env.example` lists names only.
 
-## 8. Why the free tier sleeps
+## 9. Why the free tier sleeps
 
 Render spins a free web service down after **15 minutes** without inbound traffic, and the next request
 spins it back up, which takes about a minute (Render shows a loading page meanwhile). The first page load
@@ -158,6 +263,10 @@ compute also suspends when idle and resumes on the first query (Hikari's 20 s co
 **Free instance hours are shared.** Render gives each *workspace* 750 free instance hours per calendar
 month, shared by all its free web services, and a service uses hours only while awake. Parker's workspace
 already runs two other free bots. If the three together use up the 750 hours, **Render suspends every free
-web service in the workspace (all three) until the 1st of the next month**. This app normally uses few hours
-(it sleeps when idle; the demo-reset job wakes it every 6 hours for ~15 minutes each, about 30 hours a month), but never point an uptime pinger or a
-frequent cron at it, and check the workspace's usage under Billing → Monthly included usage.
+web service in the workspace (all three) until the 1st of the next month**. With only demo-reset (every 6 hours, ~15 minutes awake
+each) this app used about 30 hours a month. **With `email-check` every 30 minutes it is woken twice an hour and
+stays up ~15 minutes after each call, so expect roughly half of every hour awake: about 360–400 hours a month.**
+Together with the two other bots that can approach the 750-hour pool, so check the workspace's usage under
+Billing → Monthly included usage after the first week. If it's tight, make `email-check` less frequent (edit
+its cron in `.github/workflows/jobs.yml`, e.g. `0 * * * *` for hourly; the job catches up on whatever arrived
+meanwhile). Never point an uptime pinger at it.
