@@ -16,13 +16,11 @@ class RuleClassifierTest {
 
 	@ParameterizedTest(name = "{0} -> {1}")
 	@CsvSource({
-			"greenhouse-confirmation.eml, APPLIED",
 			"greenhouse-confirmation-interview-boilerplate.eml, APPLIED",
 			"lever-confirmation.eml, APPLIED",
 			"ashby-confirmation.eml, APPLIED",
 			"workday-confirmation.eml, APPLIED",
 			"linkedin-easy-apply-sent.eml, APPLIED",
-			"confirmation-unfortunately-boilerplate.eml, APPLIED",
 			"greenhouse-rejection-thanks-opening.eml, REJECTED",
 			"lever-rejection.eml, REJECTED",
 			"hackerrank-invite.eml, OA",
@@ -37,7 +35,6 @@ class RuleClassifierTest {
 			"bulk-careers-digest.eml, IGNORE",
 			"bulk-greenhouse-rejection.eml, REJECTED",
 			"recruiter-direct-confirmation.eml, APPLIED",
-			"confirmation-not-selected-boilerplate.eml, APPLIED",
 			"confirmation-fraud-warning.eml, APPLIED",
 			"confirmation-process-boilerplate.eml, APPLIED",
 			"bulk-newsletter-interview-tips.eml, IGNORE",
@@ -250,7 +247,14 @@ class RuleClassifierTest {
 	@ValueSource(strings = { "we are unable to move forward with your application.",
 			"we are not able to move forward with your candidacy.",
 			"at this time we are not moving forward with your application.",
-			"we will not be proceeding with your application." })
+			"we will not be proceeding with your application.",
+			"we cannot move forward with your application.", "we can't move forward with your candidacy.",
+			"we're not moving forward with your application.",
+			"we won't be able to move forward with your application.",
+			"we are not in a position to move forward with your candidacy.",
+			"we will be moving forward with other candidates.",
+			"we are moving forward with other applicants for this role.",
+			"the position has been filled." })
 	void rejectionWithoutUnfortunatelyIsNotLostToTheThankYou(String sentence) {
 		Classification result = classify("Your application",
 				"Thank you for applying for the Backend Engineer role. After careful review, " + sentence);
@@ -268,7 +272,8 @@ class RuleClassifierTest {
 
 	@ParameterizedTest
 	@ValueSource(strings = { "We will notify you when the position has been filled.",
-			"When the position has been filled, you will receive an email." })
+			"When the position has been filled, you will receive an email.",
+			"Applications will be archived after the Backend Engineer position has been filled." })
 	void positionFilledAsAFutureEventIsNotARejection(String sentence) {
 		Classification result = classify("Thank you for applying", "Thank you for applying. " + sentence);
 
@@ -299,6 +304,103 @@ class RuleClassifierTest {
 
 		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
 		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void regretAfterCarefulConsiderationThatThePositionHasBeenFilledIsARejection() {
+		Classification result = classify("Your application to Lumora",
+				"Thank you for applying for the Backend Engineer role. After careful consideration, we regret to inform you that the position has been filled.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "Those selected will be invited to interview.",
+			"Those shortlisted will be invited to an interview.",
+			"Individuals selected for the next stage will be invited to interview.",
+			"Those chosen will receive an invitation to interview." })
+	void applicantsInGeneralAsTheSubjectAreNotAnInvitation(String sentence) {
+		Classification result = classify("Thank you for applying", "Thank you for applying. " + sentence);
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.APPLIED);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "As one of our top candidates, we would like to invite you to interview for the role.",
+			"You are among our top candidates, and we'd like to invite you to an interview." })
+	void beingOneOfTheTopCandidatesIsStillAnInvitation(String sentence) {
+		Classification result = classify("Next steps", sentence);
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.INTERVIEW);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "We cannot move forward with your application until we receive your transcript.",
+			"We are unable to move forward with your application unless you complete the consent form.",
+			"We will not be proceeding with your application without a signed consent form." })
+	void negatedMoveForwardWithAPendingConditionIsNotAConfidentRejection(String sentence) {
+		Classification result = classify("Thank you for applying", "Thank you for applying. " + sentence);
+
+		assertThat(result.status()).isNotEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isLessThan(0.9);
+	}
+
+	/**
+	 * The safety net: each rejection below is worded so that no reject rule catches it, so the "thank you for
+	 * applying" opener wins as APPLIED. The rejection vocabulary still caps APPLIED below the threshold, so the email
+	 * goes to review instead of silently linking as a confirmation. One case per signal family.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "We regret that we cannot offer you a place on the team.",
+			"Regretfully, the team chose a different path.", "Unfortunately, the team chose a different path.",
+			"The team chose to interview other candidates for this role.", "The role went to another applicant.",
+			"The team felt other applicants matched the role more closely.",
+			"The hiring team has not selected you for this role.", "The position was filled internally last week.",
+			"The team won't move forward to the interview stage with you.",
+			"We do not plan to proceed with your candidacy.", "We are no longer advancing your candidacy.",
+			"The team decided not to continue with your application.",
+			"We will not be moving ahead with your application." })
+	void safetyNetSendsAnUncaughtRejectionToReview(String sentence) {
+		Classification result = classify("Backend Engineer at Lumora",
+				"Thank you for applying for the Backend Engineer role. " + sentence);
+
+		assertThat(result)
+			.isEqualTo(new Classification(DetectedStatus.APPLIED, 0.85, "applied-confirm+reject-signal"));
+	}
+
+	/** Confirmations whose boilerplate mentions rejection vocabulary go to review (ruling M2-R13). */
+	@ParameterizedTest
+	@ValueSource(strings = { "greenhouse-confirmation.eml", "confirmation-unfortunately-boilerplate.eml",
+			"confirmation-not-selected-boilerplate.eml" })
+	void confirmationWithRejectionVocabularyGoesToReview(String file) {
+		Classification result = classifier.classify(EmailFixtures.load(file));
+
+		assertThat(result)
+			.isEqualTo(new Classification(DetectedStatus.APPLIED, 0.85, "applied-confirm+reject-signal"));
+	}
+
+	/** Plain confirmations without rejection vocabulary keep their full confidence. */
+	@ParameterizedTest
+	@ValueSource(strings = { "greenhouse-confirmation-interview-boilerplate.eml", "lever-confirmation.eml",
+			"ashby-confirmation.eml", "workday-confirmation.eml", "linkedin-easy-apply-sent.eml",
+			"recruiter-direct-confirmation.eml", "confirmation-fraud-warning.eml",
+			"confirmation-process-boilerplate.eml", "confirmation-qualified-candidates-interview.eml" })
+	void plainConfirmationKeepsItsConfidence(String file) {
+		Classification result = classifier.classify(EmailFixtures.load(file));
+
+		assertThat(result).isEqualTo(new Classification(DetectedStatus.APPLIED, 0.95, "applied-confirm"));
+	}
+
+	@Test
+	void safetyNetOnlyCapsApplied() {
+		assertThat(classify("Interview", "We regret the delay. We'd like to schedule a call with you."))
+			.isEqualTo(new Classification(DetectedStatus.INTERVIEW, 0.92, "interview-invite"));
+		assertThat(classify("Update", "Unfortunately, we have decided to move forward with other candidates."))
+			.isEqualTo(new Classification(DetectedStatus.REJECTED, 0.95, "reject-strong"));
+		assertThat(classifier.classify(EmailFixtures.load("rejection-unfortunately-only.eml")))
+			.isEqualTo(new Classification(DetectedStatus.REJECTED, 0.80, "reject-weak"));
 	}
 
 	private Classification classify(String subject, String body) {
