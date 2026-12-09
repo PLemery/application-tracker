@@ -19,10 +19,11 @@ import org.springframework.stereotype.Component;
  * we'll reach out to schedule an interview", "unfortunately we can't respond to every applicant") skip a match
  * whose sentence is conditional or generic.
  * <p>
- * A safety net sits on top of the rules: when APPLIED or IGNORE wins but the email contains any rejection
- * vocabulary ("regret", "other candidates", "not selected", "won't move forward"…), its confidence is capped below the
- * threshold so the email goes to review. A rejection worded in a way no reject rule knows is then never silently recorded as a
- * confirmation or dismissed as a posting.
+ * A safety net sits on top of the rules: when any status but REJECTED wins (APPLIED, OA, INTERVIEW, OFFER, IGNORE)
+ * and the email contains any rejection vocabulary ("regret", "other candidates", "not selected", "won't move
+ * forward"…), its confidence is capped below the threshold so the email goes to review. A rejection worded in a way
+ * no reject rule knows is then never silently recorded as a confirmation or a step ("we will not schedule an
+ * interview"), nor dismissed as a posting.
  */
 @Component
 public class RuleClassifier implements EmailClassifier {
@@ -37,22 +38,27 @@ public class RuleClassifier implements EmailClassifier {
 	private static final Classification BULK_POSTING = new Classification(DetectedStatus.IGNORE, 0.90,
 			"ignore-bulk-posting");
 
-	/** APPLIED or IGNORE confidence when the email also contains rejection vocabulary: below {@link #CONFIDENT}. */
+	/** A capped status's confidence when the email also contains rejection vocabulary: below {@link #CONFIDENT}. */
 	static final double REJECTION_SIGNAL_CAP = 0.85;
 
-	/** The statuses that would silently lose a rejection the rules missed (linked as a confirmation, or dismissed). */
-	private static final Set<DetectedStatus> CAPPED_STATUSES = EnumSet.of(DetectedStatus.APPLIED,
-			DetectedStatus.IGNORE);
+	/**
+	 * The statuses that would silently lose a rejection the rules missed (linked as a confirmation, recorded as a step,
+	 * or dismissed): every status but REJECTED itself and UNKNOWN (which never acts). Ruling M2-R18.
+	 */
+	private static final Set<DetectedStatus> CAPPED_STATUSES = EnumSet
+		.complementOf(EnumSet.of(DetectedStatus.REJECTED, DetectedStatus.UNKNOWN));
 
 	private static final String CAPPED_SUFFIX = "+reject-signal";
 
 	/**
 	 * Rejection vocabulary, checked anywhere in the subject and body with no guards. It never decides a status; it only
-	 * keeps APPLIED and IGNORE from being confident. "Other applicants" is checked separately ({@link #OTHER_APPLICANTS}).
+	 * keeps every other status from being confident. "Other applicants" and "candidates whose" are checked separately
+	 * ({@link #OTHER_APPLICANTS}, {@link #CANDIDATES_WHOSE}).
 	 */
 	private static final Pattern REJECTION_SIGNAL = compile("\\bregret(?:s|ful|fully|tably|table)?\\b|\\bunfortunately\\b"
 			+ "|\\bnot (?:been )?selected\\b"
 			+ "|\\b(?:position|role|opening|vacancy) (?:has been|have been|was|is) (?:now )?filled\\b"
+			+ "|\\bfilled the (?:position|role)\\b"
 			+ "|\\bdecided not to\\b|\\b(?:will not|won't) be (?:moving|proceeding|advancing|continuing)\\b");
 
 	/**
@@ -66,6 +72,17 @@ public class RuleClassifier implements EmailClassifier {
 	 * Directly before {@link #OTHER_APPLICANTS}, this makes it stock wording, unless the sentence negates "stand out"
 	 * ({@link #STAND_OUT_NEGATION}): "your profile did not stand out from other applicants" is a rejection.
 	 */
+	/**
+	 * "…move ahead with candidates whose experience more closely matches": rejection vocabulary, except as applicants
+	 * in general in confirmation boilerplate, as the sentence's subject ("Candidates whose experience matches will be
+	 * contacted", see {@link #GENERIC_SUBJECT}) or after a promise to contact ({@link #CONTACT_BEFORE}).
+	 */
+	private static final Pattern CANDIDATES_WHOSE = compile("\\bcandidates whose\\b");
+
+	/** Before {@link #CANDIDATES_WHOSE} in its sentence, these make it confirmation boilerplate. */
+	private static final Pattern CONTACT_BEFORE = compile(
+			"\\b(?:contact|contacted|reach out|notify|notified|invite|invited)\\b");
+
 	private static final Pattern STAND_OUT_BEFORE = compile("\\bstand out from \\z");
 
 	private static final Pattern STAND_OUT_NEGATION = compile("\\b(?:not|never|no longer)\\b|n't\\b");
@@ -111,7 +128,11 @@ public class RuleClassifier implements EmailClassifier {
 					"\\bunfortunately\\b(?=[\\s\\S]{0,200}?\\b(?:application|candidacy)\\b)",
 					"(?<=\\b(?:application|candidacy)\\b[\\s\\S]{0,200})\\bunfortunately\\b"),
 			new Rule("offer", DetectedStatus.OFFER, 0.95, Guard.OFFER,
-					"pleased to (?:offer you|extend (?:to )?(?:you )?(?:an?|this|the|our) (?:formal |written |verbal )?offer)",
+					// "Pleased to offer you" needs an employment object: not "an interview", "the opportunity to…" or
+					// "a place in our talent community". Up to three words (a title) may come between, none of them a
+					// preposition or a non-job object.
+					"pleased to offer you (?:the |a |an )?(?:(?!(?:interview|opportunity|chance|place|spot|seat|invitation|assessment|test|call|meeting|for|to|in|on|with|of|at)\\b)[\\w,-]+ ){0,3}?(?:position|role|job|employment)\\b",
+					"pleased to extend (?:to )?(?:you )?(?:an?|this|the|our) (?:formal |written |verbal )?offer",
 					"\\b(?:attached|enclosed|attaching|sending|find) [^.!?\\n]{0,30}\\boffer letter\\b",
 					"\\boffer letter (?:is|has been) (?:attached|enclosed|sent)\\b", "\\bextend (?:you )?an offer\\b"),
 			new Rule("interview-invite", DetectedStatus.INTERVIEW, 0.92, Guard.INVITATION,
@@ -244,6 +265,15 @@ public class RuleClassifier implements EmailClassifier {
 				return true;
 			}
 		}
+		Matcher whose = CANDIDATES_WHOSE.matcher(text);
+		while (whose.find()) {
+			int sentenceStart = sentenceAround(sentenceEnds, text.length(), whose.start(), whose.end())[0];
+			String sentence = text.substring(sentenceStart);
+			if (!GENERIC_SUBJECT.matcher(sentence).find()
+					&& !CONTACT_BEFORE.matcher(text.substring(sentenceStart, whose.start())).find()) {
+				return true;
+			}
+		}
 		Matcher m = FORWARD.matcher(text);
 		while (m.find()) {
 			int[] bounds = sentenceAround(sentenceEnds, text.length(), m.start(), m.end());
@@ -337,11 +367,12 @@ public class RuleClassifier implements EmailClassifier {
 		/** An offer: also skipped after a negation ("we will never extend an offer without an interview"). */
 		OFFER(true, true, false),
 		/**
-		 * An invitation to a step (interview, assessment): also skipped when a conditional follows it, when the
-		 * sentence describes the process ("typically includes"), or when it mentions applicants in general anywhere
-		 * ("we will invite shortlisted candidates to interview").
+		 * An invitation to a step (interview, assessment): also skipped after a negation ("we will not schedule an
+		 * interview", "decided not to invite you to interview"), when a conditional follows it, when the sentence
+		 * describes the process ("typically includes"), or when it mentions applicants in general anywhere ("we will
+		 * invite shortlisted candidates to interview").
 		 */
-		INVITATION(true, false, true);
+		INVITATION(true, true, true);
 
 		final boolean generic;
 
