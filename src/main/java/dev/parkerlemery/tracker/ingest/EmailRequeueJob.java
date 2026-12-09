@@ -11,7 +11,8 @@ import dev.parkerlemery.tracker.jobs.TriggeredJob;
 /**
  * {@code email-requeue}: sends every owner email still waiting for review ({@code PENDING_REVIEW}: the user has
  * not accepted or dismissed it) back to {@code RECEIVED}, so the next {@code email-check} runs it through the
- * (tuned) rules again. Returns how many were requeued.
+ * (tuned) rules again. An email the user reopened ({@code reopened_at} set) stays: it waits for the user, not the
+ * rules. Returns how many were requeued.
  */
 @Component
 class EmailRequeueJob implements TriggeredJob {
@@ -40,7 +41,8 @@ class EmailRequeueJob implements TriggeredJob {
 
 	int requeue(long userId) {
 		Integer count = tx.execute(status -> {
-			List<InboundEmail> pending = emails.findByUserIdAndState(userId, InboundEmailState.PENDING_REVIEW);
+			List<InboundEmail> pending = emails.findByUserIdAndStateAndReopenedAtIsNull(userId,
+					InboundEmailState.PENDING_REVIEW);
 			pending.forEach(InboundEmail::requeue);
 			emails.saveAllAndFlush(pending);
 			return pending.size();

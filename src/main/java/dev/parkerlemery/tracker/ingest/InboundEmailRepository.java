@@ -19,7 +19,8 @@ public interface InboundEmailRepository extends JpaRepository<InboundEmail, Long
 
 	long countByUserIdAndState(long userId, InboundEmailState state);
 
-	List<InboundEmail> findByUserIdAndState(long userId, InboundEmailState state);
+	/** This user's emails in the state that the user never reopened. */
+	List<InboundEmail> findByUserIdAndStateAndReopenedAtIsNull(long userId, InboundEmailState state);
 
 	/** This user's emails in the state, oldest first. */
 	List<InboundEmail> findByUserIdAndStateOrderByReceivedAtAscIdAsc(long userId, InboundEmailState state);

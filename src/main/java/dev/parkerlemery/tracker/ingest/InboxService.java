@@ -183,11 +183,15 @@ public class InboxService {
 		}
 	}
 
-	/** Sends a linked, ignored or dismissed email back to review. */
+	/**
+	 * Sends a linked, ignored or dismissed email back to review, marked as reopened so {@code email-requeue} leaves it
+	 * for the user.
+	 */
 	@Transactional
 	public InboxItem reopen(long userId, long id) {
 		InboundEmail email = requireOwned(userId, id);
 		requireState(email, REOPENABLE, CANNOT_REOPEN);
+		email.markReopened(now());
 		resolve(email, InboundEmailState.PENDING_REVIEW, email.getApplicationId(), NOTE_REOPENED);
 		return item(userId, email);
 	}

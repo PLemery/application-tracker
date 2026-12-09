@@ -18,7 +18,7 @@ import jakarta.persistence.Version;
 
 /**
  * An email read from the job folder. The message fields never change after insert; the outcome
- * fields change only through {@link #recordOutcome}, {@link #resolve} and {@link #requeue}.
+ * fields change only through {@link #recordOutcome}, {@link #resolve}, {@link #markReopened} and {@link #requeue}.
  */
 @Entity
 @Table(name = "inbound_emails")
@@ -86,6 +86,10 @@ public class InboundEmail {
 	@Column(name = "processed_at")
 	private Instant processedAt;
 
+	/** When the user last sent it back to review; {@code email-requeue} leaves such emails alone. */
+	@Column(name = "reopened_at")
+	private Instant reopenedAt;
+
 	@Version
 	private long version;
 
@@ -136,6 +140,11 @@ public class InboundEmail {
 		this.applicationId = applicationId;
 		this.note = note;
 		this.processedAt = at;
+	}
+
+	/** Records that the user sent it back to review (kept for good: the user has touched this email). */
+	void markReopened(Instant at) {
+		this.reopenedAt = at;
 	}
 
 	/** Back to {@code RECEIVED} with no outcome, so the pipeline processes it again. */
@@ -232,6 +241,10 @@ public class InboundEmail {
 
 	public Instant getProcessedAt() {
 		return processedAt;
+	}
+
+	public Instant getReopenedAt() {
+		return reopenedAt;
 	}
 
 	public long getVersion() {

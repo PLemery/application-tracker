@@ -30,6 +30,9 @@ class EmailRequeueJobTest {
 	TestUsers testUsers;
 
 	@Autowired
+	InboxService inbox;
+
+	@Autowired
 	Clock clock;
 
 	@Test
@@ -42,6 +45,13 @@ class EmailRequeueJobTest {
 		long dismissed = store(u, "<d@mail>", InboundEmailState.DISMISSED);
 		long auto = store(u, "<auto@mail>", InboundEmailState.AUTO_APPLIED);
 		long othersPending = store(other, "<o@mail>", InboundEmailState.PENDING_REVIEW);
+		// The user sent this one back to review: it waits for them, not for the rules.
+		long reopened = store(u, "<r@mail>", InboundEmailState.IGNORED);
+		inbox.reopen(u, reopened);
+		// The marker is durable: a note edit can't lose it.
+		jdbc.sql("UPDATE inbound_emails SET note = 'Not sure what this email means' WHERE id = ?")
+			.param(reopened)
+			.update();
 
 		int count = job.requeue(u);
 
@@ -49,7 +59,12 @@ class EmailRequeueJobTest {
 		assertThat(count).isEqualTo(2);
 		assertThat(states(u)).containsExactlyInAnyOrderEntriesOf(Map.of(pending1, InboundEmailState.RECEIVED,
 				pending2, InboundEmailState.RECEIVED, accepted, InboundEmailState.ACCEPTED, dismissed,
-				InboundEmailState.DISMISSED, auto, InboundEmailState.AUTO_APPLIED));
+				InboundEmailState.DISMISSED, auto, InboundEmailState.AUTO_APPLIED, reopened,
+				InboundEmailState.PENDING_REVIEW));
+		assertThat(jdbc.sql("SELECT reopened_at FROM inbound_emails WHERE id = ?")
+			.param(reopened)
+			.query(java.sql.Timestamp.class)
+			.single()).isNotNull();
 		InboundEmail requeued = emails.findByIdAndUserId(pending1, u).orElseThrow();
 		assertThat(requeued.getNote()).isNull();
 		assertThat(requeued.getProcessedAt()).isNull();

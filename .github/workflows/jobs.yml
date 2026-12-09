@@ -6,6 +6,9 @@ name: Jobs
 # job-apps label and, once the label is read to the end, processes the stored emails).
 # Manual runs pick the job and how many times to call it in a row ("repeat", for a backfill: each
 # email-check call reads one batch); the loop stops early when a call reports 0 items.
+# A 409 (the same job is already running, e.g. a scheduled email-check overlapping a backfill) is a
+# skip with a notice, not a failure, and is not retried. Any other failure prints the server's
+# response body, then fails the run.
 # Needs the repository variable APP_URL and the secret JOBS_TOKEN; skipped while APP_URL is unset.
 on:
   schedule:
@@ -38,15 +41,32 @@ jobs:
           REPEAT: ${{ inputs.repeat || '1' }}
           TOKEN: ${{ secrets.JOBS_TOKEN }}
           APP_URL: ${{ vars.APP_URL }}
-        # Retries cover the free-tier cold start.
+        # Retries cover the free-tier cold start: connection errors and 5xx responses are retried
+        # (--retry-all-errors without --fail: a 4xx such as 409 is a response, never retried).
         run: |
           case "$REPEAT" in
             ''|*[!0-9]*) echo "repeat must be a whole number" >&2; exit 1 ;;
           esac
           if [ "$REPEAT" -lt 1 ]; then REPEAT=1; fi
           if [ "$REPEAT" -gt 30 ]; then REPEAT=30; fi
+          out=$(mktemp)
           for i in $(seq 1 "$REPEAT"); do
-            body=$(curl --fail-with-body --retry 5 --retry-delay 20 --retry-all-errors --max-time 120 -X POST -H "X-Job-Token: $TOKEN" "$APP_URL/internal/jobs/${JOB}")
+            : > "$out"
+            if ! code=$(curl --silent --show-error --retry 5 --retry-delay 20 --retry-all-errors --max-time 120 \
+                -o "$out" -w '%{http_code}' -X POST -H "X-Job-Token: $TOKEN" "$APP_URL/internal/jobs/${JOB}"); then
+              echo "Run $i/$REPEAT: request failed (HTTP ${code:-none})" >&2
+              cat "$out" >&2
+              exit 1
+            fi
+            body=$(cat "$out")
+            if [ "$code" = "409" ]; then
+              echo "::notice::Run $i/$REPEAT: ${JOB} is already running; skipped. $body"
+              break
+            fi
+            case "$code" in
+              2??) ;;
+              *) echo "Run $i/$REPEAT failed: HTTP $code" >&2; echo "$body" >&2; exit 1 ;;
+            esac
             echo "Run $i/$REPEAT: $body"
             items=$(printf '%s' "$body" | jq -r '.itemsProcessed // 0')
             if [ "$items" = "0" ]; then

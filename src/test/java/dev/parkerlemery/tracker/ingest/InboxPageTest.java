@@ -56,6 +56,9 @@ class InboxPageTest {
 	SenderRuleRepository senderRules;
 
 	@Autowired
+	org.springframework.jdbc.core.simple.JdbcClient jdbc;
+
+	@Autowired
 	Clock clock;
 
 	@Test
@@ -382,6 +385,31 @@ class InboxPageTest {
 			.hasStatus(HttpStatus.FOUND)
 			.hasRedirectedUrl("/inbox?tab=handled");
 		assertThat(inbox.senderRules(u.id())).isEmpty();
+	}
+
+	@Test
+	void falsyLookingTextFromEmailsIsStillShown() {
+		// Thymeleaf reads "no", "off" and "false" as false in a bare th:if: a sender or note with that text must show.
+		TestUser u = testUsers.create();
+		long app = track(u.id(), "Lumora", "Backend Engineer", ApplicationStatus.APPLIED);
+		EmailMessage m = new EmailMessage("<" + UUID.randomUUID() + "@test.local>", "no@sender.example", "no",
+				"Hello", SENT_AT, "Body", false);
+		InboundEmail e = new InboundEmail(u.id(), m, clock.instant());
+		e.recordOutcome(InboundEmailState.PENDING_REVIEW, DetectedStatus.UNKNOWN, new BigDecimal("0.40"), "test-rule",
+				null, null, app, null, "off", clock.instant());
+		long id = emails.saveAndFlush(e).getId();
+
+		for (String uri : new String[] { "/inbox", "/inbox/" + id }) {
+			assertThat(get(u, uri)).bodyText()
+				.containsPattern("<span>no</span>\\s*<span class=\"app-muted\">no@sender.example</span>")
+				.containsPattern("<p class=\"app-muted\">off</p>");
+		}
+
+		inbox.dismiss(u.id(), id);
+		jdbc.sql("UPDATE inbound_emails SET note = 'false' WHERE id = ?").param(id).update();
+		assertThat(get(u, "/inbox?tab=handled")).bodyText().containsPattern("<span>false</span>");
+		assertThat(get(u, "/applications/" + app)).bodyText()
+			.containsPattern("<p class=\"app-muted app-item-note\">false</p>");
 	}
 
 	private MvcTestResult get(TestUser u, String uri) {

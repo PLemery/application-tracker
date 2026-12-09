@@ -7,7 +7,8 @@
     ignore on dismiss). Handled: its outcome and, where allowed, Reopen.
     Needs `item`, `options` (all the user's applications), `statuses`; `itemError` shows an action's error.
   - result: the one-line result that replaces an item after an htmx action (`result`, InboxPageController.Result).
-  Email content is untrusted: everything from it is shown with th:text / th:value only (escaped).
+  Email content is untrusted: everything from it is shown with th:text / th:value only (escaped), and
+  tested with != null or #strings.isEmpty, never a bare th:if (Thymeleaf reads "no", "off" and "false" as false).
   No inline scripts or styles (CSP).
 */-->
 <head th:replace="~{layout :: head('Inbox')}"></head>
@@ -34,7 +35,7 @@
       </p>
     </header>
 
-    <p class="app-flash-error" role="alert" th:if="${itemError}" th:text="${itemError}">This email was already handled</p>
+    <p class="app-flash-error" role="alert" th:if="${itemError != null}" th:text="${itemError}">This email was already handled</p>
 
     <!--/* Pending: what the classifier read and why it needs a decision. */-->
     <p th:if="${pending}" class="app-inbox-detected">
@@ -58,7 +59,7 @@
         <th:block th:case="'DISMISSED'">Dismissed</th:block>
         <th:block th:case="*">Received</th:block>
       </span>
-      <span th:if="${item.note()}" th:text="${item.note()}">Accepted: Moved to Rejected</span>
+      <span th:if="${!#strings.isEmpty(item.note())}" th:text="${item.note()}">Accepted: Moved to Rejected</span>
       <a th:if="${item.applicationId() != null and item.applicationLabel() != null}"
          th:href="@{/applications/{id}(id=${item.applicationId()})}" th:text="${item.applicationLabel()}">Lumora — Backend Engineer</a>
       <form th:if="${ {'LINKED', 'IGNORED', 'DISMISSED'}.contains(item.state().name()) }"
