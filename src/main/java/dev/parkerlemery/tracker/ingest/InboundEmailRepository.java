@@ -2,9 +2,11 @@ package dev.parkerlemery.tracker.ingest;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -18,6 +20,16 @@ public interface InboundEmailRepository extends JpaRepository<InboundEmail, Long
 	long countByUserIdAndState(long userId, InboundEmailState state);
 
 	List<InboundEmail> findByUserIdAndState(long userId, InboundEmailState state);
+
+	/** This user's emails in the state, oldest first. */
+	List<InboundEmail> findByUserIdAndStateOrderByReceivedAtAscIdAsc(long userId, InboundEmailState state);
+
+	/** This user's emails not in any of the states, most recently processed first. */
+	List<InboundEmail> findByUserIdAndStateNotInOrderByProcessedAtDescIdDesc(long userId,
+			Collection<InboundEmailState> states, Limit limit);
+
+	/** This user's emails linked to the application, oldest first. */
+	List<InboundEmail> findByUserIdAndApplicationIdOrderByReceivedAtAscIdAsc(long userId, long applicationId);
 
 	/** Ids of this user's unprocessed ({@code RECEIVED}) emails, oldest first. */
 	@Query(value = """
