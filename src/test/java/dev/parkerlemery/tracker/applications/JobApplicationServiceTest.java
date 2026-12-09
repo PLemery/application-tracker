@@ -98,6 +98,35 @@ class JobApplicationServiceTest {
 	}
 
 	@Test
+	void createFromEmailRecordsEmailSource() {
+		TestUser u = testUsers.create();
+		Instant sent = Instant.parse("2026-11-20T09:15:00Z");
+		long emailId = jdbc.sql("""
+				INSERT INTO inbound_emails (user_id, message_id, from_address, received_at, fetched_at)
+				VALUES (?, '<confirm@mail>', 'jobs-noreply@linkedin.com', ?, ?) RETURNING id""")
+			.params(u.id(), Timestamp.from(sent), Timestamp.from(sent))
+			.query(Long.class)
+			.single();
+
+		var d = service.createFromEmail(u.id(), cmd("Fernway", "Java Developer").withInitial(APPLIED, sent), emailId);
+
+		assertThat(d.status()).isEqualTo(APPLIED);
+		assertThat(d.appliedAt()).isEqualTo(sent);
+		assertThat(history(d.id())).singleElement().satisfies(h -> {
+			assertThat(h.getOldStatus()).isNull();
+			assertThat(h.getNewStatus()).isEqualTo(APPLIED);
+			assertThat(h.getOccurredAt()).isEqualTo(sent);
+			assertThat(h.getChangedBy()).isEqualTo(ChangedBy.EMAIL);
+			assertThat(h.getInboundEmailId()).isEqualTo(emailId);
+		});
+		assertThat(history(service.create(u.id(), cmd("Fernway", "Data Engineer")).id())).singleElement()
+			.satisfies(h -> {
+				assertThat(h.getChangedBy()).isEqualTo(MANUAL);
+				assertThat(h.getInboundEmailId()).isNull();
+			});
+	}
+
+	@Test
 	void createAsAppliedInThePastSetsAppliedAt() {
 		TestUser u = testUsers.create();
 		Instant past = Instant.parse("2026-10-01T16:00:00Z");

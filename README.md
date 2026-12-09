@@ -2,7 +2,7 @@
 
 A Spring Boot + PostgreSQL web app for tracking job applications. You paste a job URL and the app fills in the details. After that, it does most of the tracking itself: it reads your job-related emails to update statuses, marks applications as ghosted when they go quiet, notices when postings close, and sends follow-up reminders. A dashboard shows how your search is going.
 
-> **Status:** Milestone 1 is live at **[application-tracker-21b4.onrender.com](https://application-tracker-21b4.onrender.com)**. Use the "Sign in to the demo" button to try it. Email ingestion (Milestone 2) is next.
+> **Status:** Milestone 1 is live at **[application-tracker-21b4.onrender.com](https://application-tracker-21b4.onrender.com)**. Use the "Sign in to the demo" button to try it. M2: email ingestion (merged; deploy in progress).
 > **Goal:** a resume-quality backend project I'll actually use during my own job search.
 
 ![Dashboard of the live demo: funnel, weekly activity, resume performance and upcoming interviews](docs/images/dashboard.png)
@@ -105,14 +105,14 @@ To override the dev defaults locally, put `APP_*` settings (`APP_JWT_SECRET`, `A
 **[application-tracker-21b4.onrender.com](https://application-tracker-21b4.onrender.com)**. Click **Sign in to the demo**, or sign in as `demo@example.com` / `demo-tracker-2026`. The API docs are at [`/swagger-ui.html`](https://application-tracker-21b4.onrender.com/swagger-ui.html).
 
 - It runs on Render's free web service with Neon Postgres. The free tier sleeps when idle, so the first load can take up to a minute.
-- The demo account is shared and resets every 6 hours, when a GitHub Actions cron calls `/internal/jobs/demo-reset`.
+- The demo account is shared and resets every 6 hours, when a GitHub Actions cron calls `/internal/jobs/demo-reset`. The reset also seeds a small, fictional `/inbox`: two emails waiting for review, one applied automatically and one ignored job alert. The demo account never reads real mail.
 - Deployment steps and the smoke test are in [`docs/deploy.md`](docs/deploy.md).
 
 ---
 
 ## Database schema
 
-Milestone 1 tables, matching the Flyway migrations (`V1__core_schema.sql`, `V2__job_runs.sql`). `inbound_emails` and `reminders` arrive in later milestones.
+The current tables, matching the Flyway migrations (`V1__core_schema.sql` to `V6__inbound_email_reopened_at.sql`). `reminders` arrives in a later milestone.
 
 ```
 users            (id, email, password_hash, timezone,
@@ -156,18 +156,35 @@ interviews       (id, application_id, scheduled_at,
 job_runs         (id, job_name, started_at, finished_at,
                   status, items_processed, error)        -- RUNNING | SUCCEEDED | FAILED
                  UNIQUE (job_name) WHERE status = 'RUNNING'   -- one run of a job at a time
+
+inbound_emails   (id, user_id, message_id, from_address, from_name, subject,
+                  received_at,                           -- the email's Date header (never after the fetch)
+                  body_text, is_bulk,                    -- text only, capped at 20,000 chars; bulk = list headers
+                  state,                                 -- RECEIVED | AUTO_APPLIED | LINKED | IGNORED |
+                                                         -- PENDING_REVIEW | ACCEPTED | DISMISSED
+                  detected_status, confidence, rule,     -- what the classifier read, and which rule decided
+                  extracted_company, extracted_title,
+                  application_id, candidate_ids,         -- the linked application, or the possible matches
+                  note,                                  -- outcome or reason for review, shown in /inbox
+                  fetched_at, processed_at,
+                  reopened_at,                           -- set when I send a handled email back to review
+                  version)
+                 UNIQUE (user_id, message_id)            -- the same email is never processed twice
+                 FK (application_id, user_id)            -- ON DELETE SET NULL: deleting an application keeps its emails
+
+mail_sync_state  (source_key, uid_validity, last_uid,    -- source_key = "<username>:<folder>": how far
+                  updated_at)                            -- the IMAP folder has been read
+
+sender_rules     (id, user_id, from_address, from_name,  -- address lowercased, '' when no display name
+                  action, created_at)                    -- IGNORE | TRUST
+                 UNIQUE (user_id, from_address, from_name)
 ```
 
-Planned for later milestones:
+Planned for a later milestone:
 
 ```
 reminders        (id, application_id, kind, remind_at, sent_at)
                  UNIQUE (application_id, kind, remind_at)   -- can't send the same reminder twice
-
-inbound_emails   (id, user_id, message_id, from_address, subject, received_at,
-                  body_text, application_id, detected_status, confidence,
-                  state)                                 -- AUTO_APPLIED | PENDING_REVIEW | ACCEPTED | DISMISSED
-                 UNIQUE (user_id, message_id)            -- the same email is never processed twice
 ```
 
 **Main design decision:** store history, not just current state. If only `status = REJECTED` were stored, stats like "average days to reply" or "OA → interview conversion" would be impossible. `status_history` is an append-only log, and all the analytics come from it. The `changed_by` column shows whether I made a change or an automation did. That makes automated changes easy to check and to undo.
@@ -207,9 +224,14 @@ DELETE /interviews/{id}
 POST   /resumes                            (file upload)
 GET    /resumes
 
-GET    /inbox                              → emails waiting for review
-POST   /inbox/{id}/accept                  → apply the detected status (optionally corrected)
-POST   /inbox/{id}/dismiss
+GET    /inbox?tab=review|handled           → emails waiting for review, or already handled
+GET    /inbox/{id}
+POST   /inbox/{id}/accept                  → link to an application (optionally moving its status) or create one;
+                                             "trustSender": true also trusts the sender
+POST   /inbox/{id}/dismiss?ignoreSender=true
+POST   /inbox/{id}/reopen                  → send a linked, ignored or dismissed email back to review
+GET    /inbox/sender-rules
+DELETE /inbox/sender-rules/{id}
 
 GET    /stats/funnel                       → count per stage
 GET    /stats/resume-performance           → callback rate per resume
@@ -311,20 +333,36 @@ Most status changes come with an email: "Thanks for applying", "Complete this as
 
 ```
 Gmail filter (ATS senders, "application", "interview", ...) → label "job-apps"
-        │  IMAP check every ~30 min, read-only, only that label
+        │  email-check job every 2 h (GitHub Actions), IMAP, read-only, only that label
         ▼
-EmailIngestService
-  1. Skip if message_id already seen
-  2. Match → application
-       sender domain ↔ companies.domain
-       ATS emails (Greenhouse/Lever/Workday) → company name in subject/body, then job title
-  3. Classify → APPLIED | OA | INTERVIEW | REJECTED | OFFER | UNKNOWN
-       RuleClassifier (regex on known phrases) → LlmClassifier fallback (later)
-  4. confidence ≥ 0.9 AND transition allowed → apply it   (changed_by = EMAIL)
-     already in that status                  → no-op (link the email, no new history row)
-     otherwise                               → PENDING_REVIEW in /inbox
-  5. "Thanks for applying" with no matching application → create one (see below)
+Phase 1, fetch: read the next batch of the label in UID order and store each message once
+                (UNIQUE (user_id, message_id)) as RECEIVED, with the folder position in mail_sync_state
+Phase 2, process (only once the label has been read to the end, so a backfill is applied in date order):
+  each RECEIVED email, oldest first, in one transaction with its effects
+  1. Classify → APPLIED | OA | INTERVIEW | OFFER | REJECTED | IGNORE | UNKNOWN, with a confidence
+       RuleClassifier: regex on known phrases, plus a rejection safety net (below)
+  2. Extract company and title; match against my applications (company, then title)
+  3. Decide:
+       sent by me (my own reply in a labelled thread)     → IGNORED ("Sent by you")
+       sender I chose to ignore, nothing to act on,
+         and no rejection wording                         → IGNORED
+       IGNORE at ≥ 0.9                                    → IGNORED
+       UNKNOWN, or below 0.9                              → PENDING_REVIEW in /inbox
+       matched, already in that status                    → LINKED (no history row)
+       matched, a confirmation after the app moved on     → LINKED
+       matched, email older than the app's latest change:
+         a confirmation                                   → LINKED
+         any other status (OA, interview, rejection, …)   → PENDING_REVIEW, linked
+       matched, transition not allowed                    → PENDING_REVIEW
+       matched, transition allowed                        → AUTO_APPLIED (changed_by = EMAIL, dated by the email)
+       several applications match                        → PENDING_REVIEW with the candidates
+       no match, confident confirmation about a job       → AUTO_APPLIED: creates the application
+       no match otherwise                                 → PENDING_REVIEW
 ```
+
+**Rejection safety net:** if an email holds any rejection wording ("unfortunately", "regret", "other candidates", …) and the winning rule says anything but REJECTED (APPLIED, OA, INTERVIEW, OFFER or IGNORE), its confidence is capped at 0.85, so it goes to `/inbox` instead of being filed as a confirmation or a step ("we will not schedule an interview") or dropped. A confirmation whose fine print uses that wording costs one click; a rejection is never silently lost.
+
+**Learning from clicks:** when I dismiss an email I can tick "Always ignore emails from …", and when I accept one, "Trust … as a job sender". A rule matches the sender's address and display name together (a shared ATS address sends for every company). Ignore only applies to emails the pipeline couldn't act on anyway, never to a confident status, a detected rejection, or any email with rejection wording (the safety net's check, even when no rule could read the email); trust counts as a strong job signal and never lowers the 0.9 threshold.
 
 #### The application confirmation email
 
@@ -341,7 +379,7 @@ Details that matter:
 - **Same company, several roles:** match on title too. If it's still ambiguous, send the email to `/inbox` instead of guessing.
 - **Structured senders are easy:** LinkedIn Easy Apply, Workday, Greenhouse, and Lever confirmations follow fixed templates, so regex rules handle them reliably without an LLM.
 - **Not every company sends one.** A daily check catches applications SAVED for 3+ days with no confirmation: *"Did you apply to Acme? [Yes] [Not yet]"*.
-- **Backfill on first setup:** run the pipeline over the last few months of the `job-apps` label to build the tracker from applications I've already sent.
+- **Backfill on first setup:** the `email-check` job reads the `job-apps` label from `APP_MAIL_SINCE` onward, one batch per call; a manual GitHub Actions run calls it up to 30 times in a row (see [`docs/deploy.md`](docs/deploy.md)).
 
 - **Why IMAP instead of the Gmail API:** the Gmail read scope is "restricted". An app that stays in Google's *Testing* mode has its refresh tokens expire every 7 days, so I'd have to log in again every week. IMAP with an app password works for a single-user personal app, runs locally, and needs no public webhook URL. The source is behind an `EmailSource` interface, so a forwarding webhook (forward the label to an inbound-parse address) can be added later for multiple users.
 - **Classifiers use the strategy pattern too:** `EmailClassifier` has rule-based and LLM implementations, the same idea as the URL importers.
@@ -389,7 +427,7 @@ Usable first, then automate. Milestone 1 gets a live, usable app on my resume as
 | Milestone | Scope | Done when |
 |---|---|---|
 | **1. Usable + live** | Project setup (Gradle, Docker Compose Postgres, Flyway, Testcontainers, CI); register/login (session for UI, JWT for API); applications, companies, resumes, interviews, contacts; status state machine + `status_history`; search; stats endpoints; web UI (list, detail, add/edit, dashboard); Swagger; Dockerfile; deploy to Render | I'm tracking my real applications on the live site, and the link is on my resume |
-| **2. Email ingestion + backfill** | IMAP reader, matcher, rule classifier, confirmation-email handling, backfill of past months, `/inbox` review queue | My past applications show up from my inbox with the right dates, and a real rejection email updates the status without my input |
+| **2. Email ingestion + backfill** (merged; deploy in progress) | IMAP reader, matcher, rule classifier, confirmation-email handling, backfill of past months, `/inbox` review queue, sender rules | My past applications show up from my inbox with the right dates, and a real rejection email updates the status without my input |
 | **3. Smart input + scheduler** | URL import (Greenhouse, Lever, Ashby APIs, JSON-LD, meta tags, SSRF-safe client); outbound email; scheduler (stage-specific reminders, "did you apply?", auto-ghost, posting liveness, interview prep, weekly digest) | Pasting a Greenhouse link fills the form, and stale applications get reminders and end up GHOSTED on their own |
 | **4. Stretch** | Richer UI (likely React + TypeScript on the same REST API), browser extension, LLM classifier/extraction, board watcher, ICS feed, resume suggestion, resume file uploads | — |
 

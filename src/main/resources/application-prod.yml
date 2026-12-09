@@ -1,5 +1,7 @@
 # Production (Render + Neon). Activated by -Dspring.profiles.active=prod in the Dockerfile.
 # Secrets have no defaults: startup fails if APP_JWT_SECRET or APP_JOBS_TOKEN is missing.
+# With APP_MAIL_ENABLED=true, ProductionChecks also requires APP_MAIL_USERNAME, APP_MAIL_PASSWORD and
+# APP_OWNER_EMAIL (they keep the blank defaults from application.yml so a disabled mail reader needs none).
 spring:
   datasource:
     hikari:
@@ -40,3 +42,5 @@ app:
   demo:
     enabled: ${APP_DEMO_ENABLED:true}
     password: ${APP_DEMO_PASSWORD:demo-tracker-2026}
+  mail:
+    enabled: ${APP_MAIL_ENABLED:false}

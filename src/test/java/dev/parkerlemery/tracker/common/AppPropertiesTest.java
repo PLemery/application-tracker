@@ -3,6 +3,7 @@ package dev.parkerlemery.tracker.common;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
+import java.time.LocalDate;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -91,6 +92,65 @@ class AppPropertiesTest {
 			assertThat(ctx).hasNotFailed();
 			assertThat(ctx.getBean(AppProperties.class).demo().enabled()).isFalse();
 		});
+	}
+
+	private static final String[] MAIL_ON = { "app.mail.enabled=true", "app.mail.host=imap.gmail.com",
+			"app.mail.port=993", "app.mail.ssl=true", "app.mail.username=me@gmail.com",
+			"app.mail.password=app-password", "app.mail.folder=job-apps", "app.mail.since=2026-06-01",
+			"app.mail.fetch-batch=50", "app.mail.process-batch=100", "app.owner-email=me@gmail.com" };
+
+	@Test
+	void bindsMailKeys() {
+		runner.withPropertyValues(MAIL_ON).run(ctx -> {
+			AppProperties p = ctx.getBean(AppProperties.class);
+			assertThat(p.ownerEmail()).isEqualTo("me@gmail.com");
+			assertThat(p.mail()).isEqualTo(new AppProperties.Mail(true, "imap.gmail.com", 993, true, "me@gmail.com",
+					"app-password", "job-apps", LocalDate.of(2026, 6, 1), 50, 100));
+		});
+	}
+
+	@Test
+	void mailEnabledWithoutPasswordFails() {
+		runner.withPropertyValues(MAIL_ON).withPropertyValues("app.mail.password= ").run(ctx -> {
+			assertThat(ctx).hasFailed();
+			assertThat(ctx.getStartupFailure()).rootCause()
+				.hasMessageContaining("app.mail.password must be set when app.mail.enabled=true");
+		});
+	}
+
+	@Test
+	void mailEnabledWithoutOwnerFails() {
+		runner.withPropertyValues(MAIL_ON).withPropertyValues("app.owner-email=").run(ctx -> {
+			assertThat(ctx).hasFailed();
+			assertThat(ctx.getStartupFailure()).rootCause()
+				.hasMessageContaining("app.owner-email must be set when app.mail.enabled=true");
+		});
+	}
+
+	@Test
+	void ownerEqualToDemoEmailFails() {
+		runner.withPropertyValues(MAIL_ON).withPropertyValues("app.owner-email=DEMO@example.com").run(ctx -> {
+			assertThat(ctx).hasFailed();
+			assertThat(ctx.getStartupFailure()).rootCause()
+				.hasMessageContaining("app.owner-email must not be the demo account");
+		});
+	}
+
+	@Test
+	void mailDisabledNeedsNoCredentials() {
+		runner.withPropertyValues("app.mail.enabled=false", "app.mail.password=", "app.owner-email=").run(ctx -> {
+			assertThat(ctx).hasNotFailed();
+			assertThat(ctx.getBean(AppProperties.class).mail().enabled()).isFalse();
+		});
+	}
+
+	@Test
+	void mailToStringHidesPassword() {
+		AppProperties.Mail mail = new AppProperties.Mail(true, "imap.gmail.com", 993, true, "me@gmail.com",
+				"s3cret-app-pw", "job-apps", LocalDate.of(2026, 6, 1), 50, 100);
+		assertThat(mail.toString()).contains("password=****").doesNotContain("s3cret-app-pw");
+		AppProperties p = new AppProperties("UTC", null, null, null, null, "me@gmail.com", mail);
+		assertThat(p.toString()).doesNotContain("s3cret-app-pw");
 	}
 
 }

@@ -27,7 +27,7 @@
 
   <!--/* Without JS the delete form posts directly; with htmx the button confirms first, then HX-Redirects. */-->
   <div class="app-actions">
-    <a th:if="${jobLink}" th:href="${jobLink}" rel="noopener noreferrer" target="_blank">View job posting ↗</a>
+    <a th:if="${!#strings.isEmpty(jobLink)}" th:href="${jobLink}" rel="noopener noreferrer" target="_blank">View job posting ↗</a>
     <a th:href="@{/applications/{id}/edit(id=${job.id()})}" role="button" class="secondary">Edit</a>
     <form class="app-inline-form" th:action="@{/applications/{id}/delete(id=${job.id()})}" method="post">
       <button type="submit" class="secondary outline app-danger"
@@ -112,7 +112,11 @@
                            : ${row.oldStatus().label() + ' → ' + row.newStatus().label()}">Applied → Interview</span>
             <span class="app-tag app-tag-undo" th:if="${row.undo()}">Undo</span>
             <span class="app-tag" th:if="${row.correction()}">Corrected</span>
-            <span class="app-tag" th:if="${row.changedBy().name() != 'MANUAL'}"
+            <!--/* A change caused by an email links to that email's inbox page. */-->
+            <a class="app-tag" th:if="${row.inboundEmailId() != null}"
+               th:href="@{/inbox/{id}(id=${row.inboundEmailId()})}"
+               th:text="${'by ' + #strings.toLowerCase(row.changedBy().name())}">by email</a>
+            <span class="app-tag" th:if="${row.changedBy().name() != 'MANUAL' and row.inboundEmailId() == null}"
                   th:text="${'by ' + #strings.toLowerCase(row.changedBy().name())}">by email</span>
             <span class="app-tag" th:if="${row.revertedById() != null}">undone</span>
             <form th:if="${undoableId != null and row.id() == undoableId}" class="app-inline-form"
@@ -130,12 +134,12 @@
       <section class="app-facts-section" aria-labelledby="details-heading">
         <h2 id="details-heading">Details</h2>
         <dl class="app-facts">
-          <th:block th:if="${job.location()}">
+          <th:block th:if="${!#strings.isEmpty(job.location())}">
             <dt>Location</dt>
             <dd th:text="${job.location()}">Remote</dd>
           </th:block>
           <th:block th:with="salary=${@salaryFormats.format(job)}">
-            <th:block th:if="${salary}">
+            <th:block th:if="${!#strings.isEmpty(salary)}">
               <dt>Salary</dt>
               <dd th:text="${salary}">$150,000–$180,000 / year</dd>
             </th:block>
@@ -144,7 +148,7 @@
             <dt>Found via</dt>
             <dd th:text="${job.foundVia().label()}">Referral</dd>
           </th:block>
-          <th:block th:if="${job.resumeLabel()}">
+          <th:block th:if="${!#strings.isEmpty(job.resumeLabel())}">
             <dt>Resume</dt>
             <dd th:text="${job.resumeLabel()}">Backend v2</dd>
           </th:block>
@@ -158,11 +162,11 @@
             </th:block>
           </div>
         </dl>
-        <th:block th:if="${job.notes()}">
+        <th:block th:if="${!#strings.isEmpty(job.notes())}">
           <h3>Notes</h3>
           <p class="app-pre-wrap" th:text="${job.notes()}">Notes</p>
         </th:block>
-        <details th:if="${job.descriptionSnapshot()}" class="app-description">
+        <details th:if="${!#strings.isEmpty(job.descriptionSnapshot())}" class="app-description">
           <summary>Job description</summary>
           <p class="app-pre-wrap" th:text="${job.descriptionSnapshot()}">Posting</p>
         </details>
@@ -181,7 +185,7 @@
                 <button type="submit" class="secondary outline app-small app-danger">Delete</button>
               </form>
             </div>
-            <p class="app-pre-wrap" th:if="${i.notes()}" th:text="${i.notes()}">Notes</p>
+            <p class="app-pre-wrap" th:if="${!#strings.isEmpty(i.notes())}" th:text="${i.notes()}">Notes</p>
           </li>
         </ul>
         <details class="app-add" th:object="${interviewForm}" th:open="${#fields.hasAnyErrors()}">
@@ -221,14 +225,14 @@
           <li th:each="c : ${contacts}">
             <div class="app-item-head">
               <strong th:text="${c.name()}">Ada Lovelace</strong>
-              <span th:if="${c.role()}" class="app-muted" th:text="${c.role()}">Recruiter</span>
+              <span th:if="${!#strings.isEmpty(c.role())}" class="app-muted" th:text="${c.role()}">Recruiter</span>
               <form class="app-inline-form" th:action="@{/contacts/{id}/delete(id=${c.id()})}" method="post">
                 <input type="hidden" name="applicationId" th:value="${job.id()}">
                 <button type="submit" class="secondary outline app-small app-danger">Delete</button>
               </form>
             </div>
             <p class="app-item-links">
-              <a th:if="${c.email()}" th:href="${'mailto:' + c.email()}" th:text="${c.email()}">ada@stripe.com</a>
+              <a th:if="${!#strings.isEmpty(c.email())}" th:href="${'mailto:' + c.email()}" th:text="${c.email()}">ada@stripe.com</a>
               <a th:if="${c.linkedinUrl() != null and (#strings.startsWith(#strings.toLowerCase(c.linkedinUrl()), 'https://')
                           or #strings.startsWith(#strings.toLowerCase(c.linkedinUrl()), 'http://'))}"
                  th:href="${c.linkedinUrl()}" rel="noopener noreferrer" target="_blank">LinkedIn ↗</a>
@@ -271,6 +275,23 @@
             <button type="submit" class="app-auto">Add contact</button>
           </form>
         </details>
+      </section>
+
+      <!--/* Email subjects and notes are untrusted text: th:text only, and never a bare th:if on them
+             (Thymeleaf reads "no", "off" and "false" as false). */-->
+      <section id="emails" aria-labelledby="emails-heading">
+        <h2 id="emails-heading">Emails</h2>
+        <p th:if="${emails.isEmpty()}" class="app-muted">No emails linked yet.</p>
+        <ul th:unless="${emails.isEmpty()}" class="app-items">
+          <li th:each="e : ${emails}">
+            <div class="app-item-head">
+              <a th:href="@{/inbox/{id}(id=${e.id()})}"
+                 th:text="${#strings.isEmpty(e.subject()) ? '(no subject)' : e.subject()}">Your application</a>
+              <span class="app-muted" th:text="${@dateFormats.date(e.receivedAt(), userZone)}">Nov 20, 2026</span>
+            </div>
+            <p class="app-muted app-item-note" th:if="${!#strings.isEmpty(e.note())}" th:text="${e.note()}">Accepted: Moved to Rejected</p>
+          </li>
+        </ul>
       </section>
     </div>
   </div>

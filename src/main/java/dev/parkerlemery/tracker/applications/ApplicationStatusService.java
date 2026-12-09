@@ -111,6 +111,13 @@ public class ApplicationStatusService {
 		return applications.get(userId, appId);
 	}
 
+	/** When the application's latest effective change happened ({@code occurred_at}); empty if it has none. */
+	@Transactional(readOnly = true)
+	public Optional<Instant> latestChangeAt(long userId, long appId) {
+		applications.requireOwned(userId, appId);
+		return history.findLatestEffective(appId).map(StatusHistoryEntry::getOccurredAt);
+	}
+
 	/** The application's status history, oldest first. */
 	@Transactional(readOnly = true)
 	public List<StatusChangeView> history(long userId, long appId) {

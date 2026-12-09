@@ -33,12 +33,14 @@ import dev.parkerlemery.tracker.common.HtmxRedirects;
 import dev.parkerlemery.tracker.common.HttpUrlValidator;
 import dev.parkerlemery.tracker.companies.CompanyService;
 import dev.parkerlemery.tracker.companies.ContactService;
+import dev.parkerlemery.tracker.ingest.InboxService;
 import dev.parkerlemery.tracker.interviews.InterviewService;
 import dev.parkerlemery.tracker.interviews.InterviewType;
 
 /**
  * The application detail page and its actions: status changes (htmx swaps the
- * {@code status-panel} fragment; a plain post redirects with a flash), interviews and contacts.
+ * {@code status-panel} fragment; a plain post redirects with a flash), interviews and contacts. The page also
+ * lists the emails linked to the application, each a link to its inbox page.
  * <p>
  * Status errors keep their real code (409 stale, disallowed or a lost concurrent save, 400 bad
  * date or status); the {@code htmx-config} meta in {@code layout.html} tells htmx to swap
@@ -80,6 +82,8 @@ class ApplicationDetailController {
 
 	private final ContactService contacts;
 
+	private final InboxService inbox;
+
 	private final UserService users;
 
 	private final Validator validator;
@@ -87,13 +91,14 @@ class ApplicationDetailController {
 	private final Clock clock;
 
 	ApplicationDetailController(JobApplicationService applications, ApplicationStatusService statuses,
-			InterviewService interviews, CompanyService companies, ContactService contacts, UserService users,
-			Validator validator, Clock clock) {
+			InterviewService interviews, CompanyService companies, ContactService contacts, InboxService inbox,
+			UserService users, Validator validator, Clock clock) {
 		this.applications = applications;
 		this.statuses = statuses;
 		this.interviews = interviews;
 		this.companies = companies;
 		this.contacts = contacts;
+		this.inbox = inbox;
 		this.users = users;
 		this.validator = validator;
 		this.clock = clock;
@@ -263,6 +268,7 @@ class ApplicationDetailController {
 				: null);
 		model.addAttribute("interviews", interviews.list(userId, id));
 		model.addAttribute("contacts", contacts.list(userId, job.companyId()));
+		model.addAttribute("emails", inbox.forApplication(userId, id));
 		model.addAttribute("interviewTypes", InterviewType.values());
 		model.addAttribute("interviewForm", interviewForm);
 		model.addAttribute("contactForm", contactForm);

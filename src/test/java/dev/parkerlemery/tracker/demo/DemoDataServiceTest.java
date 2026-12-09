@@ -4,11 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -30,6 +32,9 @@ import dev.parkerlemery.tracker.applications.CreateApplicationCommand;
 import dev.parkerlemery.tracker.applications.JobApplicationService;
 import dev.parkerlemery.tracker.companies.ContactRequest;
 import dev.parkerlemery.tracker.companies.ContactService;
+import dev.parkerlemery.tracker.ingest.Classification;
+import dev.parkerlemery.tracker.ingest.EmailClassifier;
+import dev.parkerlemery.tracker.ingest.EmailMessage;
 import dev.parkerlemery.tracker.interviews.InterviewRequest;
 import dev.parkerlemery.tracker.interviews.InterviewService;
 import dev.parkerlemery.tracker.interviews.InterviewType;
@@ -85,6 +90,9 @@ class DemoDataServiceTest {
 
 	@Autowired
 	PasswordEncoder passwordEncoder;
+
+	@Autowired
+	EmailClassifier classifier;
 
 	private long demoUserId() {
 		return jdbc.sql("SELECT id FROM users WHERE lower(email) = ?").param(DemoEnabled.EMAIL)
@@ -223,6 +231,121 @@ class DemoDataServiceTest {
 
 		assertThat(rowCounts(other.id())).isEqualTo(before);
 		assertThat(applications.get(other.id(), app.id()).status()).isEqualTo(ApplicationStatus.INTERVIEW);
+	}
+
+	/** Per state, the demo user's inbound emails. */
+	private Map<String, Long> emailStates(long userId) {
+		Map<String, Long> counts = new TreeMap<>();
+		jdbc.sql("SELECT state, count(*) AS n FROM inbound_emails WHERE user_id = ? GROUP BY state")
+			.param(userId)
+			.query((rs, row) -> counts.put(rs.getString("state"), rs.getLong("n")))
+			.list();
+		return counts;
+	}
+
+	@Test
+	void resetSeedsInboxItems() {
+		demoData.reset();
+		long userId = demoUserId();
+
+		Map<String, Long> states = emailStates(userId);
+		assertThat(states.getOrDefault("PENDING_REVIEW", 0L)).isGreaterThanOrEqualTo(2);
+		assertThat(states.getOrDefault("AUTO_APPLIED", 0L)).isGreaterThanOrEqualTo(1);
+		assertThat(states.getOrDefault("IGNORED", 0L)).isGreaterThanOrEqualTo(1);
+		assertThat(states).doesNotContainKey("RECEIVED");
+
+		// The automatic move is in the application's history as an EMAIL change linked to its email.
+		assertThat(jdbc.sql("""
+				SELECT count(*) FROM status_history h
+				  JOIN applications a ON a.id = h.application_id
+				  JOIN inbound_emails e ON e.id = h.inbound_email_id
+				 WHERE a.user_id = ? AND h.changed_by = 'EMAIL' AND e.state = 'AUTO_APPLIED'
+				   AND e.application_id = a.id""").param(userId).query(Long.class).single()).isPositive();
+		// Every linked or candidate application is the demo user's own.
+		assertThat(jdbc.sql("""
+				SELECT count(*) FROM inbound_emails e
+				 WHERE e.user_id = ? AND (e.application_id IS NOT NULL OR e.candidate_ids IS NOT NULL)""")
+			.param(userId).query(Long.class).single()).isGreaterThanOrEqualTo(3);
+		assertThat(jdbc.sql("""
+				SELECT count(*) FROM inbound_emails e, unnest(coalesce(e.candidate_ids, '{}'::bigint[])) AS c(id)
+				 WHERE e.user_id = ? AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.id = c.id AND a.user_id = e.user_id)""")
+			.param(userId).query(Long.class).single()).isZero();
+		// Fictional: reserved example domains only, and nothing in the future.
+		assertThat(jdbc.sql("""
+				SELECT count(*) FROM inbound_emails
+				 WHERE user_id = ? AND from_address NOT LIKE '%.example' AND from_address NOT LIKE '%example.com'""")
+			.param(userId).query(Long.class).single()).isZero();
+		assertThat(jdbc.sql("SELECT count(*) FROM inbound_emails WHERE user_id = ? AND received_at > ?")
+			.param(userId).param(Timestamp.from(clock.instant())).query(Long.class).single()).isZero();
+		// The seed doesn't change the applications' planned statuses.
+		assertThat(rowCounts(userId)).containsEntry("applications", 24L);
+	}
+
+	@Test
+	void seededEmailsCarryWhatTheRulesWouldDetect() {
+		demoData.reset();
+		long userId = demoUserId();
+
+		List<Map<String, Object>> rows = jdbc.sql("""
+				SELECT message_id, from_address, from_name, subject, received_at, body_text, is_bulk, detected_status,
+				       confidence, rule
+				  FROM inbound_emails WHERE user_id = ?""").param(userId).query().listOfRows();
+		assertThat(rows).hasSizeGreaterThanOrEqualTo(4);
+		for (Map<String, Object> row : rows) {
+			EmailMessage m = new EmailMessage((String) row.get("message_id"), (String) row.get("from_address"),
+					(String) row.get("from_name"), (String) row.get("subject"),
+					((Timestamp) row.get("received_at")).toInstant(), (String) row.get("body_text"),
+					(Boolean) row.get("is_bulk"));
+			Classification c = classifier.classify(m);
+			assertThat(c.status().name()).as(m.subject()).isEqualTo(row.get("detected_status"));
+			assertThat(BigDecimal.valueOf(c.confidence())).as(m.subject())
+				.isEqualByComparingTo((BigDecimal) row.get("confidence"));
+			assertThat(c.rule()).as(m.subject()).isEqualTo(row.get("rule"));
+		}
+	}
+
+	@Test
+	void resetTwiceLeavesSameCounts() {
+		demoData.reset();
+		long userId = demoUserId();
+		Map<String, Long> first = emailStates(userId);
+		Map<String, Object> firstRows = rowCounts(userId);
+
+		demoData.reset();
+
+		assertThat(emailStates(userId)).isEqualTo(first);
+		assertThat(rowCounts(userId)).isEqualTo(firstRows);
+	}
+
+	@Test
+	void resetDeletesDemoEmailsOnly() {
+		demoData.reset();
+		long demo = demoUserId();
+		TestUser other = testUsers.create();
+		jdbc.sql("""
+				INSERT INTO inbound_emails (user_id, message_id, from_address, subject, received_at, fetched_at, state)
+				VALUES (?, '<mine@test.local>', 'jobs@lumora.example', 'Mine', now(), now(), 'PENDING_REVIEW')""")
+			.param(other.id())
+			.update();
+		jdbc.sql("""
+				INSERT INTO sender_rules (user_id, from_address, from_name, action, created_at)
+				VALUES (?, 'news@acme.example', '', 'IGNORE', now())""").param(other.id()).update();
+		// A demo visitor's own rule is wiped by the reset.
+		jdbc.sql("""
+				INSERT INTO sender_rules (user_id, from_address, from_name, action, created_at)
+				VALUES (?, 'news@acme.example', '', 'IGNORE', now())""").param(demo).update();
+
+		demoData.reset();
+
+		assertThat(jdbc.sql("SELECT count(*) FROM inbound_emails WHERE user_id = ?").param(other.id())
+			.query(Long.class)
+			.single()).isEqualTo(1);
+		assertThat(jdbc.sql("SELECT count(*) FROM sender_rules WHERE user_id = ?").param(other.id())
+			.query(Long.class)
+			.single()).isEqualTo(1);
+		assertThat(jdbc.sql("SELECT count(*) FROM sender_rules WHERE user_id = ?").param(demo)
+			.query(Long.class)
+			.single()).isZero();
 	}
 
 	@Test

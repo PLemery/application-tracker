@@ -30,6 +30,9 @@
     <li><a th:href="@{/applications}" th:attr="aria-current=${navSection == 'applications'} ? 'page'">Applications</a></li>
     <li><a th:href="@{/dashboard}" th:attr="aria-current=${navSection == 'dashboard'} ? 'page'">Dashboard</a></li>
     <li><a th:href="@{/resumes}" th:attr="aria-current=${navSection == 'resumes'} ? 'page'">Resumes</a></li>
+    <!--/* pendingInboxCount (NavAdvice): emails waiting for review. The count is always rendered (empty, and
+           hidden by app.css, at 0) so inbox actions can update it out of band (oobCount). */-->
+    <li><a th:href="@{/inbox}" th:attr="aria-current=${navSection == 'inbox'} ? 'page'">Inbox <span th:fragment="inbox-count" id="nav-inbox-count" class="app-nav-count" th:attr="hx-swap-oob=${oobCount} ? 'true'" th:text="${pendingInboxCount != null and pendingInboxCount > 0} ? ${pendingInboxCount} : ''"></span></a></li>
     <li class="app-nav-user" th:if="${#authentication != null}" th:text="${#authentication.name}">user@example.com</li>
     <li class="app-nav-signout">
       <form class="app-logout" th:action="@{/logout}" method="post">

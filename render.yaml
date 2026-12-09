@@ -25,3 +25,15 @@ services:
         value: "true"
       - key: APP_REGISTRATION_ENABLED
         value: "false"
+      # Gmail ingestion (M2). Set in the dashboard (sync: false, so a Blueprint sync never resets it);
+      # unset means off (application.yml defaults app.mail.enabled to false).
+      - key: APP_MAIL_ENABLED
+        sync: false
+      - key: APP_OWNER_EMAIL
+        sync: false
+      - key: APP_MAIL_USERNAME
+        sync: false
+      - key: APP_MAIL_PASSWORD
+        sync: false
+      - key: APP_MAIL_SINCE
+        sync: false

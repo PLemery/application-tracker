@@ -3,6 +3,7 @@ package dev.parkerlemery.tracker.auth;
 import java.time.Clock;
 import java.time.ZoneId;
 import java.util.Locale;
+import java.util.Optional;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -61,6 +62,15 @@ public class UserService {
 		// Flush now: the demo reset clears the persistence context right after this call.
 		users.flush();
 		return true;
+	}
+
+	/** The account with this email, ignoring case and surrounding spaces. */
+	@Transactional(readOnly = true)
+	public Optional<User> findByEmail(String email) {
+		if (email == null || email.isBlank()) {
+			return Optional.empty();
+		}
+		return users.findByEmailIgnoreCase(email.strip());
 	}
 
 	@Transactional(readOnly = true)

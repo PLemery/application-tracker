@@ -24,7 +24,7 @@ class LoginAttemptServiceTest {
 
 	private static AppProperties demo(boolean enabled) {
 		return new AppProperties("America/New_York", null, null, null,
-				new AppProperties.Demo(enabled, "Demo@Example.com", "demo-pass-2026"));
+				new AppProperties.Demo(enabled, "Demo@Example.com", "demo-pass-2026"), null, null);
 	}
 
 	private void fail(int times) {

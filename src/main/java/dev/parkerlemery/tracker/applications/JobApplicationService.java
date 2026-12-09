@@ -52,6 +52,20 @@ public class JobApplicationService {
 
 	@Transactional
 	public ApplicationDetails create(long userId, CreateApplicationCommand cmd) {
+		return create(userId, cmd, ChangedBy.MANUAL, null);
+	}
+
+	/**
+	 * Same as {@link #create}, for an application read out of an email: the creation history row records
+	 * {@code EMAIL} as its source and links the email.
+	 */
+	@Transactional
+	public ApplicationDetails createFromEmail(long userId, CreateApplicationCommand cmd, long inboundEmailId) {
+		return create(userId, cmd, ChangedBy.EMAIL, inboundEmailId);
+	}
+
+	private ApplicationDetails create(long userId, CreateApplicationCommand cmd, ChangedBy changedBy,
+			Long inboundEmailId) {
 		ApplicationFields fields = cmd.fields();
 		Instant now = now();
 		ApplicationStatus initialStatus = cmd.initialStatus() == null ? ApplicationStatus.SAVED : cmd.initialStatus();
@@ -70,7 +84,8 @@ public class JobApplicationService {
 		application.updateDetails(company.getId(), fields, now);
 		application.recordInitialStatus(initialStatus, initialStatusAt);
 		saveAndFlush(application);
-		history.saveAndFlush(StatusHistoryEntry.creation(application.getId(), initialStatus, initialStatusAt, now));
+		history.saveAndFlush(StatusHistoryEntry.creation(application.getId(), initialStatus, initialStatusAt, now,
+				changedBy, inboundEmailId));
 		return details(application, company.getName(), resumeLabel);
 	}
 

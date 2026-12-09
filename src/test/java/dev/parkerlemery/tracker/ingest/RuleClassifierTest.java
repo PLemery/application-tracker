@@ -1,0 +1,589 @@
+package dev.parkerlemery.tracker.ingest;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Instant;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/** {@link RuleClassifier} over the fixture corpus, plus the guards that keep boilerplate from misfiring. */
+class RuleClassifierTest {
+
+	private final RuleClassifier classifier = new RuleClassifier();
+
+	@ParameterizedTest(name = "{0} -> {1}")
+	@CsvSource({
+			"greenhouse-confirmation-interview-boilerplate.eml, APPLIED",
+			"lever-confirmation.eml, APPLIED",
+			"ashby-confirmation.eml, APPLIED",
+			"workday-confirmation.eml, APPLIED",
+			"linkedin-easy-apply-sent.eml, APPLIED",
+			"greenhouse-rejection-thanks-opening.eml, REJECTED",
+			"lever-rejection.eml, REJECTED",
+			"hackerrank-invite.eml, OA",
+			"codesignal-invite.eml, OA",
+			"recruiter-schedule-interview.eml, INTERVIEW",
+			"offer.eml, OFFER",
+			"linkedin-application-viewed.eml, IGNORE",
+			"linkedin-job-alert.eml, IGNORE",
+			"company-new-position-alert.eml, IGNORE",
+			"linkedin-company-is-hiring.eml, IGNORE",
+			"indeed-recommended-jobs.eml, IGNORE",
+			"bulk-careers-digest.eml, IGNORE",
+			"bulk-greenhouse-rejection.eml, REJECTED",
+			"recruiter-direct-confirmation.eml, APPLIED",
+			"confirmation-fraud-warning.eml, APPLIED",
+			"confirmation-process-boilerplate.eml, APPLIED",
+			"bulk-newsletter-interview-tips.eml, IGNORE",
+			"rejection-thanks-when-reviewed.eml, REJECTED",
+			"confirmation-qualified-candidates-interview.eml, APPLIED" })
+	void classifiesFixture(String file, DetectedStatus status) {
+		Classification result = classifier.classify(EmailFixtures.load(file));
+
+		assertThat(result.status()).isEqualTo(status);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void rejectionWithOnlyUnfortunatelyIsBelowThreshold() {
+		Classification result = classifier.classify(EmailFixtures.load("rejection-unfortunately-only.eml"));
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isLessThan(0.9);
+		assertThat(result.rule()).isEqualTo("reject-weak");
+	}
+
+	@Test
+	void newsletterAboutInterviewsIsUnknown() {
+		Classification result = classifier.classify(EmailFixtures.load("newsletter-mentions-interview-tips.eml"));
+
+		assertThat(result).isEqualTo(new Classification(DetectedStatus.UNKNOWN, 0.0, "none"));
+	}
+
+	@Test
+	void bulkPostingWithoutPostingPhrasesIsIgnoredByTheBulkRule() {
+		Classification result = classifier.classify(EmailFixtures.load("bulk-careers-digest.eml"));
+
+		assertThat(result).isEqualTo(new Classification(DetectedStatus.IGNORE, 0.90, "ignore-bulk-posting"));
+	}
+
+	@Test
+	void bulkFlagNeverOverridesAConfidentStatus() {
+		Classification result = classifier.classify(EmailFixtures.load("bulk-greenhouse-rejection.eml"));
+
+		assertThat(result.rule()).isEqualTo("reject-strong");
+	}
+
+	@Test
+	void postingsAreNeverApplied() {
+		for (String file : new String[] { "company-new-position-alert.eml", "linkedin-company-is-hiring.eml",
+				"indeed-recommended-jobs.eml", "linkedin-job-alert.eml", "bulk-careers-digest.eml" }) {
+			assertThat(classifier.classify(EmailFixtures.load(file)).status()).as(file)
+				.isNotEqualTo(DetectedStatus.APPLIED);
+		}
+	}
+
+	@Test
+	void rulesNameTheirIds() {
+		assertThat(classify("Thanks for applying", "We received it.").rule()).isEqualTo("applied-confirm");
+		assertThat(classify("Update", "We have decided to move forward with other candidates.").rule())
+			.isEqualTo("reject-strong");
+		assertThat(classify("Offer", "We are pleased to extend you an offer.").rule()).isEqualTo("offer");
+		assertThat(classify("Next steps", "Please complete the HackerRank test.").rule()).isEqualTo("oa-platform");
+		assertThat(classify("Chat", "We'd like to schedule a call with you.").rule()).isEqualTo("interview-invite");
+		assertThat(classify("Alert", "Your job alert for Java Developer").rule()).isEqualTo("ignore-linkedin");
+		assertThat(classify("Hi", "Apply now for this role.").rule()).isEqualTo("ignore-job-posting");
+	}
+
+	@Test
+	void precedenceBeatsConfidence() {
+		Classification result = classify("Thank you for applying",
+				"Thank you for applying. Unfortunately, we are moving on with your application no further.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isEqualTo(0.80);
+	}
+
+	@Test
+	void conditionalInterviewAndOaMentionsDoNotFire() {
+		assertThat(classify("Thanks for applying",
+				"Thanks for applying. Our team will reach out to schedule an interview if there is a match.")
+			.status()).isEqualTo(DetectedStatus.APPLIED);
+		assertThat(classify("Thanks for applying",
+				"Thanks for applying. Should you advance, you will receive a HackerRank assessment.").status())
+			.isEqualTo(DetectedStatus.APPLIED);
+	}
+
+	@Test
+	void genuineInviteWithPoliteConditionalStillFires() {
+		assertThat(classify("Interview",
+				"We'd love to schedule a call. Please let me know if any of these times work for you.").status())
+			.isEqualTo(DetectedStatus.INTERVIEW);
+		assertThat(classify("Interview", "If you're still interested, we'd like to schedule a phone screen.")
+			.status()).isEqualTo(DetectedStatus.INTERVIEW);
+	}
+
+	@Test
+	void rejectionWithPoliteClosingConditionalStillFires() {
+		assertThat(classify("Update",
+				"We have decided to move forward with other candidates, but we'd love to keep in touch if a future role fits.")
+			.status()).isEqualTo(DetectedStatus.REJECTED);
+	}
+
+	@Test
+	void unfortunatelyFarFromApplicationIsNotARejection() {
+		String filler = "x ".repeat(150);
+		assertThat(classify("Hello", "Your application is in. " + filler + "Unfortunately it rained today.")
+			.status()).isEqualTo(DetectedStatus.UNKNOWN);
+	}
+
+	@Test
+	void curlyApostrophesAreNormalized() {
+		assertThat(classify("Hi", "We’ve received your application.").status())
+			.isEqualTo(DetectedStatus.APPLIED);
+	}
+
+	@Test
+	void looksOnlyAtTheFirst5000BodyChars() {
+		String body = "x ".repeat(2600) + "We have decided to move forward with other candidates.";
+		assertThat(classify("Hello", body).status()).isEqualTo(DetectedStatus.UNKNOWN);
+	}
+
+	@Test
+	void directNotSelectedIsStillAStrongRejection() {
+		assertThat(classify("Update", "We regret to inform you that you have not been selected.").rule())
+			.isEqualTo("reject-strong");
+		assertThat(classify("Update", "Your application was not selected for the next round.").rule())
+			.isEqualTo("reject-strong");
+	}
+
+	@Test
+	void rejectionPhrasesContainingNotStillFire() {
+		assertThat(classify("Update", "After review, we will not be moving forward with your application.").rule())
+			.isEqualTo("reject-strong");
+		assertThat(classify("Update", "We have decided not to move forward with your candidacy.").rule())
+			.isEqualTo("reject-strong");
+	}
+
+	@Test
+	void selectedAnotherCandidateIsARejectionNotAPosting() {
+		Classification result = classify("Your application",
+				"We've selected another candidate for this role. In the meantime, check out similar roles.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void offerLetterAdviceIsNotAnOffer() {
+		assertThat(classify("How to negotiate your offer letter", "Five tips for your next negotiation.").status())
+			.isNotEqualTo(DetectedStatus.OFFER);
+		assertThat(classify("Offer", "Your offer letter is attached.").status()).isEqualTo(DetectedStatus.OFFER);
+	}
+
+	@Test
+	void negatedOfferIsNotAnOffer() {
+		assertThat(classify("Security", "We will never extend an offer over chat.").status())
+			.isNotEqualTo(DetectedStatus.OFFER);
+	}
+
+	@Test
+	void hiringEventInviteIsNotAnInterview() {
+		assertThat(classifier.classify(EmailFixtures.load("careers-event-invite.eml")).status())
+			.isNotEqualTo(DetectedStatus.INTERVIEW);
+	}
+
+	@Test
+	void availabilityOutsideARequestIsNotAnInterview() {
+		assertThat(classify("Profile", "Please keep your availability up to date in your candidate profile.")
+			.status()).isNotEqualTo(DetectedStatus.INTERVIEW);
+	}
+
+	@Test
+	void bareVendorMentionIsNotAnAssessment() {
+		assertThat(classify("Tips", "Practice on HackerRank to sharpen your skills.").status())
+			.isNotEqualTo(DetectedStatus.OA);
+	}
+
+	@Test
+	void bulkSoftRejectionIsNotIgnored() {
+		Classification result = classifier.classify(EmailFixtures.load("bulk-soft-rejection.eml"));
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+	}
+
+	@Test
+	void bulkFlagNeverOverridesAWeakStatus() {
+		EmailMessage email = new EmailMessage("<t@x>", "news@example.com", null, "Update", Instant.EPOCH,
+				"We reviewed your application. Unfortunately, we are filling other positions now.", true);
+
+		assertThat(classifier.classify(email).rule()).isEqualTo("reject-weak");
+	}
+
+	@Test
+	void negationBeforeARejectionDoesNotHideIt() {
+		Classification notAble = classify("Update",
+				"Unfortunately, we are not able to move forward with your application at this time.");
+		assertThat(notAble.status()).isEqualTo(DetectedStatus.REJECTED);
+
+		Classification noDoubt = classify("Update",
+				"While there's no doubt you have great skills, we have decided to pursue other candidates.");
+		assertThat(noDoubt.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(noDoubt.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void pluralCandidatesAsObjectAreNotGeneric() {
+		Classification result = classify("Update", "We have decided to move forward with more qualified candidates.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "we are unable to move forward with your application.",
+			"we are not able to move forward with your candidacy.",
+			"at this time we are not moving forward with your application.",
+			"we will not be proceeding with your application.",
+			"we cannot move forward with your application.", "we can't move forward with your candidacy.",
+			"we're not moving forward with your application.",
+			"we won't be able to move forward with your application.",
+			"we are not in a position to move forward with your candidacy.",
+			"we will be moving forward with other candidates.",
+			"we are moving forward with other applicants for this role.",
+			"the position has been filled." })
+	void rejectionWithoutUnfortunatelyIsNotLostToTheThankYou(String sentence) {
+		Classification result = classify("Your application",
+				"Thank you for applying for the Backend Engineer role. After careful review, " + sentence);
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void conditionalUnableToMoveForwardIsNotARejection() {
+		assertThat(classify("Thank you for applying",
+				"Thank you for applying. If we are unable to move forward with your application, we will let you know.")
+			.status()).isNotEqualTo(DetectedStatus.REJECTED);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "We will notify you when the position has been filled.",
+			"When the position has been filled, you will receive an email.",
+			"Applications will be archived after the Backend Engineer position has been filled." })
+	void positionFilledAsAFutureEventIsNotARejection(String sentence) {
+		Classification result = classify("Thank you for applying", "Thank you for applying. " + sentence);
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.APPLIED);
+	}
+
+	@Test
+	void positionFilledAsAFactIsARejection() {
+		Classification result = classify("Update", "We regret to inform you that the position has been filled.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void thoseAsASubjectWithoutWhoIsNotGeneric() {
+		Classification result = classify("Update",
+				"Those were difficult decisions, but we have decided to move forward with other candidates.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void highVolumeDoesNotHideAStrongRejection() {
+		Classification result = classify("Update",
+				"Thank you for applying. Unfortunately, given the large number of applicants, we have decided to move forward with other candidates.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void regretAfterCarefulConsiderationThatThePositionHasBeenFilledIsARejection() {
+		Classification result = classify("Your application to Lumora",
+				"Thank you for applying for the Backend Engineer role. After careful consideration, we regret to inform you that the position has been filled.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "Those selected will be invited to interview.",
+			"Those shortlisted will be invited to an interview.",
+			"Individuals selected for the next stage will be invited to interview.",
+			"Those chosen will receive an invitation to interview." })
+	void applicantsInGeneralAsTheSubjectAreNotAnInvitation(String sentence) {
+		Classification result = classify("Thank you for applying", "Thank you for applying. " + sentence);
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.APPLIED);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "As one of our top candidates, we would like to invite you to interview for the role.",
+			"You are among our top candidates, and we'd like to invite you to an interview." })
+	void beingOneOfTheTopCandidatesIsStillAnInvitation(String sentence) {
+		Classification result = classify("Next steps", sentence);
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.INTERVIEW);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "We cannot move forward with your application until we receive your transcript.",
+			"We are unable to move forward with your application unless you complete the consent form.",
+			"We will not be proceeding with your application without a signed consent form." })
+	void negatedMoveForwardWithAPendingConditionIsNotAConfidentRejection(String sentence) {
+		Classification result = classify("Thank you for applying", "Thank you for applying. " + sentence);
+
+		assertThat(result.status()).isNotEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isLessThan(0.9);
+	}
+
+	/**
+	 * The safety net: each rejection below is worded so that no reject rule catches it, so the "thank you for
+	 * applying" opener wins as APPLIED. The rejection vocabulary still caps APPLIED below the threshold, so the email
+	 * goes to review instead of silently linking as a confirmation. One case per signal family.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "We regret that we cannot offer you a place on the team.",
+			"Regretfully, the team chose a different path.", "Unfortunately, the team chose a different path.",
+			"The team chose to interview other candidates for this role.", "The role went to another applicant.",
+			"The team felt other applicants matched the role more closely.",
+			"The hiring team has not selected you for this role.", "The position was filled internally last week.",
+			"The team won't move forward to the interview stage with you.",
+			"We do not plan to proceed with your candidacy.", "We are no longer advancing your candidacy.",
+			"The team decided not to continue with your application.",
+			"We will not be moving ahead with your application.", "We have filled the role internally.",
+			"The team has chosen to move ahead with candidates whose experience more closely matches the role." })
+	void safetyNetSendsAnUncaughtRejectionToReview(String sentence) {
+		Classification result = classify("Backend Engineer at Lumora",
+				"Thank you for applying for the Backend Engineer role. " + sentence);
+
+		assertThat(result)
+			.isEqualTo(new Classification(DetectedStatus.APPLIED, 0.85, "applied-confirm+reject-signal"));
+	}
+
+	/** Confirmations whose boilerplate mentions rejection vocabulary go to review (ruling M2-R13). */
+	@ParameterizedTest
+	@ValueSource(strings = { "greenhouse-confirmation.eml", "confirmation-unfortunately-boilerplate.eml",
+			"confirmation-not-selected-boilerplate.eml" })
+	void confirmationWithRejectionVocabularyGoesToReview(String file) {
+		Classification result = classifier.classify(EmailFixtures.load(file));
+
+		assertThat(result)
+			.isEqualTo(new Classification(DetectedStatus.APPLIED, 0.85, "applied-confirm+reject-signal"));
+	}
+
+	/** Plain confirmations without rejection vocabulary keep their full confidence. */
+	@ParameterizedTest
+	@ValueSource(strings = { "greenhouse-confirmation-interview-boilerplate.eml", "lever-confirmation.eml",
+			"ashby-confirmation.eml", "workday-confirmation.eml", "linkedin-easy-apply-sent.eml",
+			"recruiter-direct-confirmation.eml", "confirmation-fraud-warning.eml",
+			"confirmation-process-boilerplate.eml", "confirmation-qualified-candidates-interview.eml" })
+	void plainConfirmationKeepsItsConfidence(String file) {
+		Classification result = classifier.classify(EmailFixtures.load(file));
+
+		assertThat(result).isEqualTo(new Classification(DetectedStatus.APPLIED, 0.95, "applied-confirm"));
+	}
+
+	/** Ruling M2-R18: the safety net caps every winning status but REJECTED (and UNKNOWN, already 0). */
+	@Test
+	void safetyNetCapsEveryStatusButRejected() {
+		assertThat(classify("Interview", "We regret the delay. We'd like to schedule a call with you."))
+			.isEqualTo(new Classification(DetectedStatus.INTERVIEW, 0.85, "interview-invite+reject-signal"));
+		assertThat(classify("Next steps", "Unfortunately the earlier link expired. Please complete the HackerRank test."))
+			.isEqualTo(new Classification(DetectedStatus.OA, 0.85, "oa-platform+reject-signal"));
+		assertThat(classify("Offer", "Unfortunately the start date moved. We are pleased to offer you the position."))
+			.isEqualTo(new Classification(DetectedStatus.OFFER, 0.85, "offer+reject-signal"));
+		assertThat(classify("Update", "Unfortunately, we have decided to move forward with other candidates."))
+			.isEqualTo(new Classification(DetectedStatus.REJECTED, 0.95, "reject-strong"));
+		assertThat(classifier.classify(EmailFixtures.load("rejection-unfortunately-only.eml")))
+			.isEqualTo(new Classification(DetectedStatus.REJECTED, 0.80, "reject-weak"));
+		assertThat(RuleClassifier.isRejectionCapped(classify("Interview", "We regret the delay. We'd like to schedule a call with you.")))
+			.isTrue();
+	}
+
+	/** A rejection worded around a step (interview, assessment) is never a confident step, nor a confident rejection. */
+	@ParameterizedTest
+	@ValueSource(strings = { "We regret to inform you that we will not schedule an interview.",
+			"We have decided not to invite you to interview for the role.",
+			"Thank you for completing the coding challenge. We have chosen to pursue other applicants." })
+	void rejectionWordedAroundAStepGoesToReview(String body) {
+		Classification result = classify("Your application", body);
+
+		assertThat(result.confidence()).isLessThanOrEqualTo(0.85);
+		assertThat(result.status()).isNotIn(DetectedStatus.INTERVIEW);
+	}
+
+	@Test
+	void completedAssessmentWithOtherApplicantsIsACappedOa() {
+		assertThat(classify("Your application",
+				"Thank you for completing the coding challenge. We have chosen to pursue other applicants."))
+			.isEqualTo(new Classification(DetectedStatus.OA, 0.85, "oa-platform+reject-signal"));
+	}
+
+	@Test
+	void negatedInvitationDoesNotFire() {
+		assertThat(classify("Update", "We will not schedule an interview at this time.").status())
+			.isNotEqualTo(DetectedStatus.INTERVIEW);
+		assertThat(classify("Update", "We won't invite you to interview.").status())
+			.isNotEqualTo(DetectedStatus.INTERVIEW);
+	}
+
+	/** A negated invitation is skipped by the rule, and it is rejection wording: the safety net caps the winner. */
+	@ParameterizedTest
+	@ValueSource(strings = { "Thank you for applying. We won't be inviting you to an interview.",
+			"Thank you for applying. We will not be scheduling an interview for this role." })
+	void negatedInvitationIsARejectionSignal(String body) {
+		Classification result = classify("Your application", body);
+
+		assertThat(result.confidence()).isLessThanOrEqualTo(0.85);
+		assertThat(result.status()).isNotEqualTo(DetectedStatus.INTERVIEW);
+	}
+
+	@Test
+	void notProgressingYourCandidacyIsARejectionSignal() {
+		Classification result = classify("Your assessment",
+				"Thank you for completing the assessment. Unfortunately your results did not meet the bar, so we won't be progressing your candidacy.");
+
+		assertThat(result.status() == DetectedStatus.REJECTED || result.confidence() <= 0.85).as(result.toString())
+			.isTrue();
+		assertThat(RuleClassifier.hasRejectionSignal(new EmailMessage("<t@x>", "a@b.example", null, "Update",
+				Instant.EPOCH, "We are not progressing your application."))).isTrue();
+	}
+
+	@Test
+	void unnegatedInvitationsKeepTheirConfidence() {
+		assertThat(classify("Interview", "Please schedule an interview, no later than Friday."))
+			.isEqualTo(new Classification(DetectedStatus.INTERVIEW, 0.92, "interview-invite"));
+		assertThat(classify("Interview", "No worries about the delay! We'd like to schedule a call."))
+			.isEqualTo(new Classification(DetectedStatus.INTERVIEW, 0.92, "interview-invite"));
+	}
+
+	/** "Pleased to offer you" needs an employment object to be an offer. */
+	@ParameterizedTest
+	@ValueSource(strings = { "We are pleased to offer you an interview for the Backend Engineer role.",
+			"We are pleased to offer you the opportunity to complete our online assessment.",
+			"We are pleased to offer you a place in our talent community." })
+	void pleasedToOfferSomethingElseIsNotAnOffer(String body) {
+		assertThat(classify("Lumora", body).status()).isNotEqualTo(DetectedStatus.OFFER);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "I'm pleased to offer you the position of Software Engineer.",
+			"We are pleased to offer you the Software Engineer position.",
+			"We are pleased to offer you a full-time position on the Platform team.",
+			"We are pleased to offer you employment with Lumora.", "We are pleased to offer you the role." })
+	void pleasedToOfferAJobIsAnOffer(String body) {
+		assertThat(classify("Lumora", body))
+			.isEqualTo(new Classification(DetectedStatus.OFFER, 0.95, "offer"));
+	}
+
+	/** "Candidates whose…" as applicants in general (confirmation boilerplate) is not rejection vocabulary. */
+	@ParameterizedTest
+	@ValueSource(strings = { "Candidates whose experience matches the role will be contacted.",
+			"Only candidates whose skills match our needs will be contacted.",
+			"We will reach out to candidates whose background fits the role." })
+	void candidatesWhoseInConfirmationBoilerplateKeepsItsConfidence(String sentence) {
+		assertThat(classify("Thank you for applying", "Thank you for applying to Lumora. " + sentence))
+			.isEqualTo(new Classification(DetectedStatus.APPLIED, 0.95, "applied-confirm"));
+	}
+
+	@Test
+	void decidedRejectionWithALaterUnlessIsStillARejection() {
+		Classification result = classify("Update from Lumora",
+				"Hi Parker, we will not be moving forward with your application at this time, though we will keep your resume on file unless you tell us otherwise. Check out similar roles on our careers page.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	/** Ruling M2-R14: an uncaught rejection that also reads like a posting is held for review, not dismissed. */
+	@Test
+	void safetyNetSendsAnUncaughtRejectionThatLooksLikeAPostingToReview() {
+		assertThat(classify("Backend Engineer at Lumora",
+				"Thank you for your time. The team chose another applicant. In the meantime, apply now for similar roles."))
+			.isEqualTo(new Classification(DetectedStatus.IGNORE, 0.85, "ignore-job-posting+reject-signal"));
+
+		EmailMessage bulk = new EmailMessage("<t@x>", "news@example.com", null, "Lumora update", Instant.EPOCH,
+				"We regret to share that the team went another way. See open jobs on our site.", true);
+		assertThat(classifier.classify(bulk))
+			.isEqualTo(new Classification(DetectedStatus.IGNORE, 0.85, "ignore-bulk-posting+reject-signal"));
+	}
+
+	/** Postings and alerts without rejection vocabulary keep their confident IGNORE. */
+	@ParameterizedTest
+	@ValueSource(strings = { "linkedin-application-viewed.eml", "linkedin-job-alert.eml",
+			"company-new-position-alert.eml", "linkedin-company-is-hiring.eml", "indeed-recommended-jobs.eml",
+			"bulk-careers-digest.eml", "bulk-newsletter-interview-tips.eml" })
+	void plainIgnoreKeepsItsConfidence(String file) {
+		Classification result = classifier.classify(EmailFixtures.load(file));
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.IGNORE);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+		assertThat(result.rule()).doesNotEndWith("+reject-signal");
+	}
+
+	/** Ruling: "stand out from other applicants" is exempt only when its sentence has no negation before it. */
+	@Test
+	void negatedStandOutFromOtherApplicantsIsARejectionSignal() {
+		String body = "Thank you for applying for the Backend Engineer role. While your background is impressive, "
+				+ "your profile did not stand out from other applicants for this role.";
+
+		assertThat(classify("Your application", body).confidence()).isLessThanOrEqualTo(0.85);
+		assertThat(classify("Your application", body + " Apply now for similar roles.").confidence())
+			.isLessThanOrEqualTo(0.85);
+	}
+
+	@Test
+	void negatedStandOutAcrossWrappedWhitespaceIsARejectionSignal() {
+		assertThat(classify("Your application",
+				"Thank you for applying. Your profile didn't stand\n  out   from\nother applicants.")
+			.confidence()).isLessThanOrEqualTo(0.85);
+		assertThat(classify("Your application",
+				"Thank you for applying. Your profile no longer stands out. It will never stand out from other applicants.")
+			.confidence()).isLessThanOrEqualTo(0.85);
+	}
+
+	@Test
+	void stockStandOutFromOtherApplicantsStaysExempt() {
+		assertThat(classifier.classify(EmailFixtures.load("indeed-recommended-jobs.eml")))
+			.isEqualTo(new Classification(DetectedStatus.IGNORE, 0.92, "ignore-job-posting"));
+		assertThat(classify("New jobs", "Not sure where to start? Apply now and stand\nout  from other applicants."))
+			.isEqualTo(new Classification(DetectedStatus.IGNORE, 0.92, "ignore-job-posting"));
+	}
+
+	@Test
+	void onlyOneOfTheShortlistedCandidatesIsNotAnInvitation() {
+		Classification result = classify("Thank you for applying",
+				"Thank you for applying. Only one of the shortlisted candidates will be invited to interview.");
+
+		assertThat(result.status()).isNotEqualTo(DetectedStatus.INTERVIEW);
+	}
+
+	private Classification classify(String subject, String body) {
+		return classifier
+			.classify(new EmailMessage("<t@x>", "someone@example.com", null, subject, Instant.EPOCH, body));
+	}
+
+	@Test
+	void hasRejectionSignalIsTheSafetyNetsCheck() {
+		org.assertj.core.api.Assertions.assertThat(RuleClassifier.hasRejectionSignal(new EmailMessage("<a@m>",
+				"x@acme.example", null, "Update", java.time.Instant.parse("2026-12-02T10:00:00Z"),
+				"Unfortunately, the role was filled before we could reach you.", false)))
+			.isTrue();
+		org.assertj.core.api.Assertions.assertThat(RuleClassifier.hasRejectionSignal(new EmailMessage("<b@m>",
+				"x@acme.example", null, "Weekend", java.time.Instant.parse("2026-12-02T10:00:00Z"),
+				"Hi, are you free on Saturday?", false)))
+			.isFalse();
+	}
+
+}
