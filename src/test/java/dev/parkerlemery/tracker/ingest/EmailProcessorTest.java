@@ -1,0 +1,438 @@
+package dev.parkerlemery.tracker.ingest;
+
+import static dev.parkerlemery.tracker.applications.ApplicationStatus.APPLIED;
+import static dev.parkerlemery.tracker.applications.ApplicationStatus.INTERVIEW;
+import static dev.parkerlemery.tracker.applications.ApplicationStatus.OA;
+import static dev.parkerlemery.tracker.applications.ApplicationStatus.REJECTED;
+import static dev.parkerlemery.tracker.applications.ApplicationStatus.SAVED;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.simple.JdbcClient;
+
+import dev.parkerlemery.tracker.IntegrationTest;
+import dev.parkerlemery.tracker.applications.ApplicationDetails;
+import dev.parkerlemery.tracker.applications.ApplicationStatus;
+import dev.parkerlemery.tracker.applications.ApplicationStatusService;
+import dev.parkerlemery.tracker.applications.ChangedBy;
+import dev.parkerlemery.tracker.applications.CreateApplicationCommand;
+import dev.parkerlemery.tracker.applications.FoundVia;
+import dev.parkerlemery.tracker.applications.JobApplicationService;
+import dev.parkerlemery.tracker.applications.StatusChangeView;
+import dev.parkerlemery.tracker.support.TestUsers;
+
+/** The decision table of {@link EmailProcessor}, one test per row, against the fixture corpus. */
+@IntegrationTest
+class EmailProcessorTest {
+
+	/** Before every fixture's Date header, so tracked applications are older than the emails. */
+	private static final Instant TRACKED_AT = Instant.parse("2026-11-01T12:00:00Z");
+
+	@Autowired
+	EmailProcessor processor;
+
+	@Autowired
+	InboundEmailRepository emails;
+
+	@Autowired
+	JobApplicationService applications;
+
+	@Autowired
+	ApplicationStatusService statuses;
+
+	@Autowired
+	TestUsers testUsers;
+
+	@Autowired
+	JdbcClient jdbc;
+
+	@Autowired
+	Clock clock;
+
+	@Test
+	void row1IgnoredEmailIsLinkedNotQueued() {
+		long u = user();
+		long app = track(u, "Fernway", "Java Developer", APPLIED);
+		long email = store(u, "linkedin-application-viewed.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.IGNORED);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getState()).isEqualTo(InboundEmailState.IGNORED);
+		assertThat(e.getApplicationId()).isEqualTo(app);
+		assertThat(e.getNote()).isEqualTo("Not a status update");
+		assertThat(e.getDetectedStatus()).isEqualTo(DetectedStatus.IGNORE);
+		assertThat(e.getProcessedAt()).isNotNull();
+		assertThat(status(u, app)).isEqualTo(APPLIED);
+	}
+
+	@Test
+	void row2UnsureEmailGoesToReviewAndIsLinked() {
+		long u = user();
+		long app = track(u, "Lumora", "Backend Engineer", APPLIED);
+		// A confirmation whose boilerplate holds rejection vocabulary: APPLIED at 0.85.
+		long email = store(u, "greenhouse-confirmation.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getApplicationId()).isEqualTo(app);
+		assertThat(e.getNote()).isEqualTo("Not sure what this email means");
+		assertThat(e.getDetectedStatus()).isEqualTo(DetectedStatus.APPLIED);
+		assertThat(e.getConfidence()).isEqualByComparingTo(new BigDecimal("0.85"));
+		assertThat(e.getRule()).isEqualTo("applied-confirm+reject-signal");
+		assertThat(e.getExtractedCompany()).isEqualTo("Lumora");
+		assertThat(e.getExtractedTitle()).isEqualTo("Backend Engineer");
+		assertThat(e.getProcessedAt()).isNotNull();
+		assertThat(appCount(u)).isEqualTo(1);
+	}
+
+	@Test
+	void row3AlreadyAtTargetIsLinked() {
+		long u = user();
+		long app = track(u, "Brightpath Labs", "Software Engineer, New Grad", APPLIED);
+		long email = store(u, "lever-confirmation.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.LINKED);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getApplicationId()).isEqualTo(app);
+		assertThat(e.getNote()).isEqualTo("Already Applied");
+		assertThat(historySize(u, app)).isEqualTo(1);
+	}
+
+	@Test
+	void row4ConfirmationForAnApplicationThatMovedOnIsLinked() {
+		long u = user();
+		long app = track(u, "Brightpath Labs", "Software Engineer, New Grad", INTERVIEW);
+		long email = store(u, "lever-confirmation.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.LINKED);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getApplicationId()).isEqualTo(app);
+		assertThat(e.getNote()).isEqualTo("Confirmation for an application that has moved on");
+		assertThat(status(u, app)).isEqualTo(INTERVIEW);
+		assertThat(historySize(u, app)).isEqualTo(1);
+	}
+
+	@Test
+	void row5EmailOlderThanTheLatestChangeIsLinked() {
+		long u = user();
+		long app = track(u, "Brightpath Labs", "Software Engineer, New Grad", APPLIED);
+		// Moved to OA after the rejection email was sent (Dec 4).
+		statuses.changeStatus(u, app, OA, Instant.parse("2026-12-05T08:00:00Z"), null);
+		long email = store(u, "lever-rejection.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.LINKED);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getApplicationId()).isEqualTo(app);
+		assertThat(e.getNote()).isEqualTo("Older than the application's latest change");
+		assertThat(status(u, app)).isEqualTo(OA);
+		assertThat(historySize(u, app)).isEqualTo(2);
+	}
+
+	@Test
+	void row6AllowedTransitionIsAppliedAutomatically() {
+		long u = user();
+		long app = track(u, "Brightpath Labs", "Software Engineer, New Grad", APPLIED);
+		long email = store(u, "lever-rejection.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getApplicationId()).isEqualTo(app);
+		assertThat(e.getNote()).isEqualTo("Moved to Rejected");
+		assertThat(e.getDetectedStatus()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(status(u, app)).isEqualTo(REJECTED);
+		StatusChangeView change = statuses.history(u, app).getLast();
+		assertThat(change.newStatus()).isEqualTo(REJECTED);
+		assertThat(change.changedBy()).isEqualTo(ChangedBy.EMAIL);
+		assertThat(change.occurredAt()).isEqualTo(Instant.parse("2026-12-04T20:09:41Z"));
+		assertThat(change.inboundEmailId()).isEqualTo(email);
+	}
+
+	@Test
+	void row7DisallowedTransitionGoesToReview() {
+		long u = user();
+		long app = track(u, "Lumora", "Backend Engineer", REJECTED);
+		long email = store(u, "hackerrank-invite.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getApplicationId()).isEqualTo(app);
+		assertThat(e.getNote()).isEqualTo("Can't move from Rejected to OA automatically");
+		assertThat(status(u, app)).isEqualTo(REJECTED);
+		assertThat(historySize(u, app)).isEqualTo(1);
+	}
+
+	@Test
+	void row8AmbiguousMatchGoesToReviewWithCandidates() {
+		long u = user();
+		long backend = track(u, "Quillstack", "Backend Engineer", APPLIED);
+		long frontend = track(u, "Quillstack", "Frontend Engineer", APPLIED);
+		long email = store(u, "recruiter-schedule-interview.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getApplicationId()).isNull();
+		assertThat(e.getCandidateIds()).containsExactlyInAnyOrder(backend, frontend);
+		assertThat(e.getNote()).isEqualTo("Matches more than one application");
+		assertThat(status(u, backend)).isEqualTo(APPLIED);
+		assertThat(status(u, frontend)).isEqualTo(APPLIED);
+	}
+
+	@Test
+	void row9ConfirmationForAnUntrackedJobCreatesAnApplication() {
+		long u = user();
+		long email = store(u, "linkedin-easy-apply-sent.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getNote()).isEqualTo("Created application");
+		assertThat(e.getApplicationId()).isNotNull();
+		ApplicationDetails d = applications.get(u, e.getApplicationId());
+		assertThat(d.companyName()).isEqualTo("Fernway");
+		assertThat(d.title()).isEqualTo("Java Developer");
+		assertThat(d.status()).isEqualTo(APPLIED);
+		assertThat(d.foundVia()).isEqualTo(FoundVia.LINKEDIN);
+		assertThat(e.getExtractedCompany()).isEqualTo("Fernway");
+		assertThat(e.getExtractedTitle()).isEqualTo("Java Developer");
+	}
+
+	@Test
+	void row10UnknownCompanyGoesToReview() {
+		long u = user();
+		track(u, "Lumora", "Backend Engineer", APPLIED);
+		long email = store(u, "recruiter-schedule-interview.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getApplicationId()).isNull();
+		assertThat(e.getCandidateIds()).isNull();
+		assertThat(e.getNote()).isEqualTo("No matching application");
+		assertThat(e.getDetectedStatus()).isEqualTo(DetectedStatus.INTERVIEW);
+		assertThat(appCount(u)).isEqualTo(1);
+	}
+
+	@Test
+	void createdApplicationHasEmailCreationRowDatedBySentAt() {
+		long u = user();
+		long email = store(u, "linkedin-easy-apply-sent.eml");
+
+		processor.process(email);
+
+		long app = reload(u, email).getApplicationId();
+		Instant sent = Instant.parse("2026-12-01T02:11:09Z");
+		assertThat(applications.get(u, app).appliedAt()).isEqualTo(sent);
+		assertThat(statuses.history(u, app)).singleElement().satisfies(h -> {
+			assertThat(h.oldStatus()).isNull();
+			assertThat(h.newStatus()).isEqualTo(APPLIED);
+			assertThat(h.changedBy()).isEqualTo(ChangedBy.EMAIL);
+			assertThat(h.inboundEmailId()).isEqualTo(email);
+			assertThat(h.occurredAt()).isEqualTo(sent);
+		});
+	}
+
+	@Test
+	void secondConfirmationForSameJobLinksInsteadOfDuplicating() {
+		long u = user();
+		// The LinkedIn confirmation, rewritten for the job the Greenhouse fixture confirms.
+		EmailMessage linkedin = rewrite(EmailFixtures.load("linkedin-easy-apply-sent.eml"), "<li-lumora@mail>");
+		long first = store(u, linkedin);
+		long second = store(u, "greenhouse-confirmation-interview-boilerplate.eml");
+
+		assertThat(processor.process(first)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+		assertThat(processor.process(second)).isEqualTo(InboundEmailState.LINKED);
+
+		assertThat(appCount(u)).isEqualTo(1);
+		long app = reload(u, first).getApplicationId();
+		assertThat(reload(u, second).getApplicationId()).isEqualTo(app);
+		assertThat(reload(u, second).getNote()).isEqualTo("Already Applied");
+		assertThat(applications.get(u, app).title()).isEqualTo("Platform Engineer");
+	}
+
+	@Test
+	void secondRoleAtSameCompanyCreatesSecondApplication() {
+		long u = user();
+		long backend = track(u, "Lumora", "Backend Engineer", APPLIED);
+		long email = store(u, "greenhouse-confirmation-interview-boilerplate.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+
+		long platform = reload(u, email).getApplicationId();
+		assertThat(platform).isNotEqualTo(backend);
+		assertThat(appCount(u)).isEqualTo(2);
+		ApplicationDetails d = applications.get(u, platform);
+		assertThat(d.title()).isEqualTo("Platform Engineer");
+		assertThat(d.companyId()).isEqualTo(applications.get(u, backend).companyId());
+		assertThat(d.foundVia()).isNull();
+	}
+
+	@Test
+	void nonJobApplicationReceivedGoesToReviewNotCreated() {
+		long u = user();
+		long email = store(u, "apartment-application-received.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getNote()).isEqualTo("May not be about a job");
+		assertThat(e.getApplicationId()).isNull();
+		assertThat(appCount(u)).isZero();
+	}
+
+	@Test
+	void recruiterFromCompanyAddressCreatesApplication() {
+		long u = user();
+		long email = store(u, "recruiter-direct-confirmation.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+
+		ApplicationDetails d = applications.get(u, reload(u, email).getApplicationId());
+		assertThat(d.companyName()).isEqualTo("Fernway");
+		assertThat(d.title()).isEqualTo("Java Developer");
+		assertThat(d.status()).isEqualTo(APPLIED);
+		assertThat(d.foundVia()).isNull();
+	}
+
+	@Test
+	void jobPostingAlertNeverCreatesOrMovesAnApplication() {
+		long untracked = user();
+		long email = store(untracked, "company-new-position-alert.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.IGNORED);
+		assertThat(appCount(untracked)).isZero();
+
+		long tracked = user();
+		long saved = track(tracked, "Lumora", "Backend Engineer", SAVED);
+		long alert = store(tracked, "company-new-position-alert.eml");
+
+		assertThat(processor.process(alert)).isEqualTo(InboundEmailState.IGNORED);
+		assertThat(appCount(tracked)).isEqualTo(1);
+		assertThat(status(tracked, saved)).isEqualTo(SAVED);
+		assertThat(historySize(tracked, saved)).isEqualTo(1);
+	}
+
+	@Test
+	void processingANonReceivedEmailDoesNothing() {
+		long u = user();
+		long email = store(u, "linkedin-easy-apply-sent.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+		InboundEmail first = reload(u, email);
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+
+		assertThat(appCount(u)).isEqualTo(1);
+		assertThat(historySize(u, first.getApplicationId())).isEqualTo(1);
+		assertThat(reload(u, email).getVersion()).isEqualTo(first.getVersion());
+	}
+
+	@Test
+	void otherUsersApplicationsAreNeverCandidates() {
+		long other = user();
+		long theirs = track(other, "Fernway", "Java Developer", APPLIED);
+		long u = user();
+		long email = store(u, "linkedin-easy-apply-sent.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+
+		long mine = reload(u, email).getApplicationId();
+		assertThat(mine).isNotEqualTo(theirs);
+		assertThat(appCount(u)).isEqualTo(1);
+		assertThat(historySize(other, theirs)).isEqualTo(1);
+
+		// An ambiguous match never offers another user's applications either.
+		track(other, "Quillstack", "Backend Engineer", APPLIED);
+		track(other, "Quillstack", "Frontend Engineer", APPLIED);
+		long interview = store(u, "recruiter-schedule-interview.eml");
+		assertThat(processor.process(interview)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(reload(u, interview).getNote()).isEqualTo("No matching application");
+		assertThat(reload(u, interview).getCandidateIds()).isNull();
+	}
+
+	@Test
+	void indeedSenderIsRecordedAsFoundViaIndeed() {
+		long u = user();
+		long email = store(u, new EmailMessage("<indeed-apply@mail>", "indeedapply@indeedemail.com", "Indeed Apply",
+				"Indeed Application: Backend Engineer", Instant.parse("2026-12-02T10:00:00Z"),
+				"Your application has been submitted. Thank you for applying for the Backend Engineer position at Orbitly."));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+
+		ApplicationDetails d = applications.get(u, reload(u, email).getApplicationId());
+		assertThat(d.companyName()).isEqualTo("Orbitly");
+		assertThat(d.foundVia()).isEqualTo(FoundVia.INDEED);
+	}
+
+	@Test
+	void markFailedSendsTheEmailToReview() {
+		long u = user();
+		long email = store(u, "linkedin-easy-apply-sent.eml");
+
+		processor.markFailed(email, "boom");
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getState()).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(e.getNote()).isEqualTo("Couldn't process automatically: boom");
+		assertThat(e.getProcessedAt()).isNotNull();
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(appCount(u)).isZero();
+	}
+
+	private long user() {
+		return testUsers.create().id();
+	}
+
+	private long track(long userId, String company, String title, ApplicationStatus status) {
+		return applications.create(userId, new CreateApplicationCommand(company, title, null, null, null, null, null,
+				null, null, null, null, null, status, TRACKED_AT)).id();
+	}
+
+	private long store(long userId, String fixture) {
+		return store(userId, EmailFixtures.load(fixture));
+	}
+
+	private long store(long userId, EmailMessage message) {
+		assertThat(emails.insertIfAbsent(userId, message, clock.instant())).isTrue();
+		return jdbc.sql("SELECT id FROM inbound_emails WHERE user_id = ? AND message_id = ?")
+			.params(userId, message.messageId())
+			.query(Long.class)
+			.single();
+	}
+
+	private static EmailMessage rewrite(EmailMessage m, String messageId) {
+		return new EmailMessage(messageId, m.fromAddress(), m.fromName(), m.subject().replace("Fernway", "Lumora"),
+				m.sentAt(), m.bodyText().replace("Fernway", "Lumora").replace("Java Developer", "Platform Engineer"),
+				m.bulk());
+	}
+
+	private InboundEmail reload(long userId, long emailId) {
+		return emails.findByIdAndUserId(emailId, userId).orElseThrow();
+	}
+
+	private ApplicationStatus status(long userId, long appId) {
+		return applications.get(userId, appId).status();
+	}
+
+	private int historySize(long userId, long appId) {
+		List<StatusChangeView> history = statuses.history(userId, appId);
+		return history.size();
+	}
+
+	private long appCount(long userId) {
+		return jdbc.sql("SELECT count(*) FROM applications WHERE user_id = ?").param(userId).query(Long.class).single();
+	}
+
+}

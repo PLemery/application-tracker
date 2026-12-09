@@ -80,11 +80,14 @@ public class StatusHistoryEntry {
 		this.inboundEmailId = inboundEmailId;
 	}
 
-	/** The row written when an application is created: no old status, recorded manually. */
+	/**
+	 * The row written when an application is created: no old status. {@code inboundEmailId} is the email that
+	 * created it, or null.
+	 */
 	static StatusHistoryEntry creation(long applicationId, ApplicationStatus status, Instant occurredAt,
-			Instant recordedAt) {
-		return new StatusHistoryEntry(applicationId, null, status, occurredAt, recordedAt, ChangedBy.MANUAL, false,
-				false, null);
+			Instant recordedAt, ChangedBy changedBy, Long inboundEmailId) {
+		return new StatusHistoryEntry(applicationId, null, status, occurredAt, recordedAt, changedBy, false, false,
+				inboundEmailId);
 	}
 
 	/** Undo: links this row to the undo row that reverted it. */
