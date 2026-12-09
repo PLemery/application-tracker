@@ -174,6 +174,57 @@ class ImapEmailSourceTest {
 	}
 
 	@Test
+	void emptyFolderFromStartIsCompleteWithNothingRead() {
+		FetchResult result = source.fetch(SyncCursor.START, SINCE, 10);
+
+		assertThat(result.messages()).isEmpty();
+		assertThat(result.skipped()).isZero();
+		assertThat(result.complete()).isTrue();
+		assertThat(result.next().lastUid()).isZero();
+	}
+
+	@Test
+	void countsSkippedUnreadableMessages() throws Exception {
+		jobApps.appendMessage(message("<b1@mail>", "Broken 1"), new Flags(), received("2026-07-01"));
+		jobApps.appendMessage(message("<b2@mail>", "Broken 2"), new Flags(), received("2026-07-02"));
+		AppProperties.Mail mail = new AppProperties.Mail(true, "127.0.0.1", ServerSetupTest.IMAP.getPort(), false,
+				LOGIN, PASSWORD, FOLDER, SINCE, 50, 100);
+		ImapEmailSource failing = new ImapEmailSource(mail, Clock.fixed(NOW, ZoneOffset.UTC), (m, now) -> {
+			throw new IllegalArgumentException("Unreadable email");
+		});
+
+		FetchResult result = failing.fetch(SyncCursor.START, SINCE, 10);
+
+		assertThat(result.messages()).isEmpty();
+		assertThat(result.skipped()).isEqualTo(2);
+		assertThat(result.next().lastUid()).isEqualTo(jobApps.getMessages().getLast().getUid());
+	}
+
+	@Test
+	void blankHostOrUsernameFailsWithClearMessage() {
+		AppProperties.Mail noHost = new AppProperties.Mail(false, " ", ServerSetupTest.IMAP.getPort(), false, LOGIN,
+				PASSWORD, FOLDER, SINCE, 50, 100);
+		AppProperties.Mail noUser = new AppProperties.Mail(false, "127.0.0.1", ServerSetupTest.IMAP.getPort(), false,
+				null, PASSWORD, FOLDER, SINCE, 50, 100);
+		Clock fixed = Clock.fixed(NOW, ZoneOffset.UTC);
+
+		assertThatThrownBy(() -> new ImapEmailSource(noHost, fixed).fetch(SyncCursor.START, SINCE, 10))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("app.mail.host")
+			.hasMessageNotContaining(PASSWORD);
+		assertThatThrownBy(() -> new ImapEmailSource(noUser, fixed).fetch(SyncCursor.START, SINCE, 10))
+			.isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("app.mail.username")
+			.hasMessageNotContaining(PASSWORD);
+	}
+
+	@Test
+	void sslSessionChecksTheServerIdentity() {
+		assertThat(source.sessionProperties("imaps").getProperty("mail.imaps.ssl.checkserveridentity"))
+			.isEqualTo("true");
+	}
+
+	@Test
 	void missingFolderFailsWithClearMessage() {
 		ImapEmailSource missing = source("no-such-label");
 

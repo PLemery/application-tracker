@@ -76,6 +76,8 @@ public class ImapEmailSource implements EmailSource {
 		if (limit <= 0) {
 			throw new IllegalArgumentException("limit must be positive");
 		}
+		requireSet(mail.host(), "app.mail.host");
+		requireSet(mail.username(), "app.mail.username");
 		String protocol = mail.ssl() ? "imaps" : "imap";
 		Session session = Session.getInstance(sessionProperties(protocol));
 		Store store = null;
@@ -104,13 +106,22 @@ public class ImapEmailSource implements EmailSource {
 		}
 	}
 
-	private Properties sessionProperties(String protocol) {
+	private static void requireSet(String value, String key) {
+		if (value == null || value.isBlank()) {
+			throw new IllegalStateException(key + " is not set, so the mailbox cannot be read");
+		}
+	}
+
+	/** Package-private for tests. */
+	Properties sessionProperties(String protocol) {
 		Properties props = new Properties();
 		props.put("mail.store.protocol", protocol);
 		props.put("mail." + protocol + ".connectiontimeout", TIMEOUT_MS);
 		props.put("mail." + protocol + ".timeout", TIMEOUT_MS);
 		// BODY.PEEK, so reading a body never sets \Seen (the folder is also opened read-only)
 		props.put("mail." + protocol + ".peek", "true");
+		// Verify that the TLS certificate names the host we connected to (only used by imaps).
+		props.put("mail.imaps.ssl.checkserveridentity", "true");
 		return props;
 	}
 
@@ -147,6 +158,7 @@ public class ImapEmailSource implements EmailSource {
 		Instant now = clock.instant();
 		List<EmailMessage> messages = new ArrayList<>(batch.size());
 		long lastUid = after;
+		int skipped = 0;
 		for (Message m : batch) {
 			long uid = uid(uids, m);
 			try {
@@ -159,6 +171,7 @@ public class ImapEmailSource implements EmailSource {
 				}
 				log.warn("Skipping unreadable email uid={} in folder {} ({})", uid, mail.folder(),
 						ex.getClass().getSimpleName());
+				skipped++;
 			}
 			lastUid = uid;
 		}
@@ -166,7 +179,8 @@ public class ImapEmailSource implements EmailSource {
 			// MimeMessages tolerates unreadable body parts, which a dropped connection also looks like
 			throw new IllegalStateException("IMAP connection lost while reading '" + mail.folder() + "'");
 		}
-		return new FetchResult(messages, new SyncCursor(uidValidity, lastUid), matching.length <= limit);
+		return new FetchResult(messages, new SyncCursor(uidValidity, lastUid), matching.length <= limit,
+				skipped);
 	}
 
 	/**
