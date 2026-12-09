@@ -182,7 +182,9 @@ Optional: if a known non-job sender keeps getting labelled, add exclusions to th
 
 ### Render environment variables
 
-Render → the service → **Environment** (all are `sync: false` in `render.yaml`, so Render asks for them):
+Render → the service → **Environment**. All five are `sync: false` in `render.yaml`: Render asks for them
+when the Blueprint is created, and a later Blueprint sync never overwrites what you set. An unset
+`APP_MAIL_ENABLED` means off (the app's default is `false`), so on an existing service add it by hand:
 
 | Variable | Value |
 |---|---|
@@ -207,7 +209,7 @@ quickly:
    been read and processed.
 4. Open `/inbox` and clear the review queue.
 
-A scheduled `email-check` that overlaps a manual run gets a 409 and is skipped (see step 4 above); that's
+A scheduled `email-check` that overlaps a manual run gets a 409 and is skipped (see section 4, "Jobs token and GitHub settings"); that's
 expected.
 
 ### Confirmations that always go to `/inbox` (intended)

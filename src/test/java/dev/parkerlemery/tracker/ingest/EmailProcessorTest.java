@@ -434,6 +434,19 @@ class EmailProcessorTest {
 	}
 
 	@Test
+	void ignoredSenderNeverHidesUnknownRejectionWording() {
+		long u = user();
+		ignore(u, "careers@lumora.example", "Lumora Careers");
+		// No reject rule fires (UNKNOWN), but the wording is a rejection: it must reach review.
+		long email = store(u, new EmailMessage("<unknown-reject@mail>", "careers@lumora.example", "Lumora Careers",
+				"Update", Instant.parse("2026-12-02T10:00:00Z"),
+				"Unfortunately, the role was filled before we could reach you.", false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(reload(u, email).getDetectedStatus()).isEqualTo(DetectedStatus.UNKNOWN);
+	}
+
+	@Test
 	void sharedAtsAddressIsDistinguishedByDisplayName() {
 		long u = user();
 		String ats = "no-reply@us.greenhouse-mail.io";

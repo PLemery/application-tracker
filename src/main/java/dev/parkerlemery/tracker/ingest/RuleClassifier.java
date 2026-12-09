@@ -220,6 +220,15 @@ public class RuleClassifier implements EmailClassifier {
 		return result;
 	}
 
+	/**
+	 * Whether the email holds rejection wording, by the same check as the safety net: rejection vocabulary anywhere,
+	 * or a progress word negated in its own sentence. True even when no rule fired (UNKNOWN).
+	 */
+	static boolean hasRejectionSignal(EmailMessage email) {
+		String text = text(email);
+		return hasRejectionSignal(text, sentenceEnds(text));
+	}
+
 	/** Rejection vocabulary anywhere, or a progress word negated in its own sentence ("we can't move forward"). */
 	private static boolean hasRejectionSignal(String text, List<Integer> sentenceEnds) {
 		if (REJECTION_SIGNAL.matcher(text).find()) {

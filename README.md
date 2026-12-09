@@ -343,7 +343,8 @@ Phase 2, process (only once the label has been read to the end, so a backfill is
        RuleClassifier: regex on known phrases, plus a rejection safety net (below)
   2. Extract company and title; match against my applications (company, then title)
   3. Decide:
-       sender I chose to ignore, and nothing to act on    → IGNORED
+       sender I chose to ignore, nothing to act on,
+         and no rejection wording                         → IGNORED
        IGNORE at ≥ 0.9                                    → IGNORED
        UNKNOWN, or below 0.9                              → PENDING_REVIEW in /inbox
        matched, already in that status                    → LINKED (no history row)
@@ -358,7 +359,7 @@ Phase 2, process (only once the label has been read to the end, so a backfill is
 
 **Rejection safety net:** if an email holds any rejection wording ("unfortunately", "regret", "other candidates", …) and the winning rule says APPLIED or IGNORE, its confidence is capped at 0.85, so it goes to `/inbox` instead of being filed as a confirmation or dropped. A confirmation whose fine print uses that wording costs one click; a rejection is never silently lost.
 
-**Learning from clicks:** when I dismiss an email I can tick "Always ignore emails from …", and when I accept one, "Trust … as a job sender". A rule matches the sender's address and display name together (a shared ATS address sends for every company). Ignore only applies to emails the pipeline couldn't act on anyway, never to a confident status or a possible rejection; trust counts as a strong job signal and never lowers the 0.9 threshold.
+**Learning from clicks:** when I dismiss an email I can tick "Always ignore emails from …", and when I accept one, "Trust … as a job sender". A rule matches the sender's address and display name together (a shared ATS address sends for every company). Ignore only applies to emails the pipeline couldn't act on anyway, never to a confident status, a detected rejection, or any email with rejection wording (the safety net's check, even when no rule could read the email); trust counts as a strong job signal and never lowers the 0.9 threshold.
 
 #### The application confirmation email
 

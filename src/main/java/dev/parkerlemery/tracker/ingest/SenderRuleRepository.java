@@ -6,17 +6,18 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
-import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Sender rules, always scoped to a user. Addresses are compared lowercased and a missing display name is
- * {@code ""}, so callers pass the email's sender as stored.
+ * {@code ""}, so callers pass the email's sender as stored. A plain {@link Repository}: rows are written only by
+ * {@link #upsert} (the entity has no generated id, so a JPA {@code save} must never be reachable).
  */
-public interface SenderRuleRepository extends JpaRepository<SenderRule, Long> {
+public interface SenderRuleRepository extends Repository<SenderRule, Long> {
 
 	/** The user's rule for exactly this address and display name. */
 	default Optional<SenderRule> find(long userId, String fromAddress, String fromName) {
@@ -29,8 +30,6 @@ public interface SenderRuleRepository extends JpaRepository<SenderRule, Long> {
 	}
 
 	Optional<SenderRule> findByUserIdAndFromAddressAndFromName(long userId, String fromAddress, String fromName);
-
-	Optional<SenderRule> findByIdAndUserId(long id, long userId);
 
 	List<SenderRule> findByUserIdOrderByFromAddressAscFromNameAscIdAsc(long userId);
 

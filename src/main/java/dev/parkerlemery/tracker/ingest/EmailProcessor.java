@@ -108,7 +108,7 @@ public class EmailProcessor {
 			.map(SenderRule::getAction)
 			.orElse(null);
 		Outcome outcome;
-		if (rule == SenderRuleAction.IGNORE && ignorable(classification)) {
+		if (rule == SenderRuleAction.IGNORE && ignorable(classification, message)) {
 			outcome = new Outcome(InboundEmailState.IGNORED, null, null, NOTE_IGNORED_SENDER);
 		}
 		else {
@@ -141,11 +141,13 @@ public class EmailProcessor {
 
 	/**
 	 * Whether an ignored sender's email may be ignored: only one the pipeline couldn't act on anyway (IGNORE, UNKNOWN
-	 * or below the threshold), and never a possible rejection (a detected rejection at any confidence, or a
-	 * classification the rejection safety net capped). A confident status is never overridden.
+	 * or below the threshold), and never a possible rejection: a detected rejection at any confidence, or any email
+	 * with rejection wording (the safety net's check), even one no rule could read. A confident status is never
+	 * overridden.
 	 */
-	static boolean ignorable(Classification classification) {
-		if (classification.status() == DetectedStatus.REJECTED || RuleClassifier.isRejectionCapped(classification)) {
+	static boolean ignorable(Classification classification, EmailMessage message) {
+		if (classification.status() == DetectedStatus.REJECTED || RuleClassifier.isRejectionCapped(classification)
+				|| RuleClassifier.hasRejectionSignal(message)) {
 			return false;
 		}
 		return classification.status() == DetectedStatus.IGNORE || classification.status() == DetectedStatus.UNKNOWN

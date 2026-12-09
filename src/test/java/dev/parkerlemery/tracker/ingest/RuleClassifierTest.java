@@ -480,4 +480,16 @@ class RuleClassifierTest {
 			.classify(new EmailMessage("<t@x>", "someone@example.com", null, subject, Instant.EPOCH, body));
 	}
 
+	@Test
+	void hasRejectionSignalIsTheSafetyNetsCheck() {
+		org.assertj.core.api.Assertions.assertThat(RuleClassifier.hasRejectionSignal(new EmailMessage("<a@m>",
+				"x@acme.example", null, "Update", java.time.Instant.parse("2026-12-02T10:00:00Z"),
+				"Unfortunately, the role was filled before we could reach you.", false)))
+			.isTrue();
+		org.assertj.core.api.Assertions.assertThat(RuleClassifier.hasRejectionSignal(new EmailMessage("<b@m>",
+				"x@acme.example", null, "Weekend", java.time.Instant.parse("2026-12-02T10:00:00Z"),
+				"Hi, are you free on Saturday?", false)))
+			.isFalse();
+	}
+
 }
