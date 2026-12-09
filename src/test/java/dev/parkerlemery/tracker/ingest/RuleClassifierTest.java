@@ -438,6 +438,35 @@ class RuleClassifierTest {
 		assertThat(result.rule()).doesNotEndWith("+reject-signal");
 	}
 
+	/** Ruling: "stand out from other applicants" is exempt only when its sentence has no negation before it. */
+	@Test
+	void negatedStandOutFromOtherApplicantsIsARejectionSignal() {
+		String body = "Thank you for applying for the Backend Engineer role. While your background is impressive, "
+				+ "your profile did not stand out from other applicants for this role.";
+
+		assertThat(classify("Your application", body).confidence()).isLessThanOrEqualTo(0.85);
+		assertThat(classify("Your application", body + " Apply now for similar roles.").confidence())
+			.isLessThanOrEqualTo(0.85);
+	}
+
+	@Test
+	void negatedStandOutAcrossWrappedWhitespaceIsARejectionSignal() {
+		assertThat(classify("Your application",
+				"Thank you for applying. Your profile didn't stand\n  out   from\nother applicants.")
+			.confidence()).isLessThanOrEqualTo(0.85);
+		assertThat(classify("Your application",
+				"Thank you for applying. Your profile no longer stands out. It will never stand out from other applicants.")
+			.confidence()).isLessThanOrEqualTo(0.85);
+	}
+
+	@Test
+	void stockStandOutFromOtherApplicantsStaysExempt() {
+		assertThat(classifier.classify(EmailFixtures.load("indeed-recommended-jobs.eml")))
+			.isEqualTo(new Classification(DetectedStatus.IGNORE, 0.92, "ignore-job-posting"));
+		assertThat(classify("New jobs", "Not sure where to start? Apply now and stand\nout  from other applicants."))
+			.isEqualTo(new Classification(DetectedStatus.IGNORE, 0.92, "ignore-job-posting"));
+	}
+
 	@Test
 	void onlyOneOfTheShortlistedCandidatesIsNotAnInvitation() {
 		Classification result = classify("Thank you for applying",

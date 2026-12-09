@@ -48,13 +48,27 @@ public class RuleClassifier implements EmailClassifier {
 
 	/**
 	 * Rejection vocabulary, checked anywhere in the subject and body with no guards. It never decides a status; it only
-	 * keeps APPLIED and IGNORE from being confident. "Stand out from other applicants" is stock job-alert wording, not
-	 * a decision.
+	 * keeps APPLIED and IGNORE from being confident. "Other applicants" is checked separately ({@link #OTHER_APPLICANTS}).
 	 */
 	private static final Pattern REJECTION_SIGNAL = compile("\\bregret(?:s|ful|fully|tably|table)?\\b|\\bunfortunately\\b"
-			+ "|(?<!\\bstand\\sout\\sfrom\\s)\\b(?:other|another|different|stronger) (?:candidates?|applicants?)\\b|\\bnot (?:been )?selected\\b"
+			+ "|\\bnot (?:been )?selected\\b"
 			+ "|\\b(?:position|role|opening|vacancy) (?:has been|have been|was|is) (?:now )?filled\\b"
 			+ "|\\bdecided not to\\b|\\b(?:will not|won't) be (?:moving|proceeding|advancing|continuing)\\b");
+
+	/**
+	 * Rejection vocabulary too, except in stock job-alert wording ("apply now and stand out from other applicants"):
+	 * see {@link #STAND_OUT_BEFORE}.
+	 */
+	private static final Pattern OTHER_APPLICANTS = compile(
+			"\\b(?:other|another|different|stronger) (?:candidates?|applicants?)\\b");
+
+	/**
+	 * Directly before {@link #OTHER_APPLICANTS}, this makes it stock wording, unless the sentence negates "stand out"
+	 * ({@link #STAND_OUT_NEGATION}): "your profile did not stand out from other applicants" is a rejection.
+	 */
+	private static final Pattern STAND_OUT_BEFORE = compile("\\bstand out from \\z");
+
+	private static final Pattern STAND_OUT_NEGATION = compile("\\b(?:not|never|no longer)\\b|n't\\b");
 
 	/** Progress words that are a rejection signal when their sentence also holds a {@link #NEGATOR}. */
 	private static final Pattern FORWARD = compile(
@@ -210,6 +224,16 @@ public class RuleClassifier implements EmailClassifier {
 	private static boolean hasRejectionSignal(String text, List<Integer> sentenceEnds) {
 		if (REJECTION_SIGNAL.matcher(text).find()) {
 			return true;
+		}
+		Matcher other = OTHER_APPLICANTS.matcher(text);
+		while (other.find()) {
+			int sentenceStart = sentenceAround(sentenceEnds, text.length(), other.start(), other.end())[0];
+			Matcher standOut = STAND_OUT_BEFORE.matcher(text.substring(sentenceStart, other.start()));
+			if (!standOut.find()
+					|| STAND_OUT_NEGATION.matcher(text.substring(sentenceStart, sentenceStart + standOut.start()))
+						.find()) {
+				return true;
+			}
 		}
 		Matcher m = FORWARD.matcher(text);
 		while (m.find()) {
