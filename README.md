@@ -333,7 +333,7 @@ Most status changes come with an email: "Thanks for applying", "Complete this as
 
 ```
 Gmail filter (ATS senders, "application", "interview", ...) → label "job-apps"
-        │  email-check job every 30 min (GitHub Actions), IMAP, read-only, only that label
+        │  email-check job every 2 h (GitHub Actions), IMAP, read-only, only that label
         ▼
 Phase 1, fetch: read the next batch of the label in UID order and store each message once
                 (UNIQUE (user_id, message_id)) as RECEIVED, with the folder position in mail_sync_state

@@ -2,7 +2,7 @@ name: Jobs
 
 # Render's free tier sleeps when idle, so the app has no in-process scheduler: this workflow
 # triggers its background jobs over HTTP (POST /internal/jobs/{name}, guarded by X-Job-Token).
-# Schedules: demo-reset every 6 hours; email-check every 30 minutes (reads the next batch of the
+# Schedules: demo-reset every 6 hours; email-check every 2 hours at :15 (reads the next batch of the
 # job-apps label and, once the label is read to the end, processes the stored emails).
 # Manual runs pick the job and how many times to call it in a row ("repeat", for a backfill: each
 # email-check call reads one batch); the loop stops early when a call reports 0 items.
@@ -14,8 +14,8 @@ on:
   schedule:
     # Every 6 hours (00:00, 06:00, 12:00, 18:00 UTC): demo-reset.
     - cron: "0 */6 * * *"
-    # Every 30 minutes: email-check.
-    - cron: "*/30 * * * *"
+    # Every 2 hours at :15 (off the top of the hour, and never on demo-reset's minute): email-check.
+    - cron: "15 */2 * * *"
   workflow_dispatch:
     inputs:
       job:
@@ -37,7 +37,7 @@ jobs:
         if: ${{ vars.APP_URL != '' }}
         # Values reach the script as env vars, never interpolated into its text.
         env:
-          JOB: ${{ inputs.job || (github.event.schedule == '*/30 * * * *' && 'email-check') || 'demo-reset' }}
+          JOB: ${{ inputs.job || (github.event.schedule == '15 */2 * * *' && 'email-check') || 'demo-reset' }}
           REPEAT: ${{ inputs.repeat || '1' }}
           TOKEN: ${{ secrets.JOBS_TOKEN }}
           APP_URL: ${{ vars.APP_URL }}

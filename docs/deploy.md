@@ -6,7 +6,7 @@ Production runs on free plans only:
 |---|---|---|
 | App | Render web service, Docker runtime (`render.yaml`, region **Ohio**) | Free: 512 MB RAM, sleeps after 15 min idle |
 | Database | Neon Postgres 17, **AWS US East 2 (Ohio)** | Free |
-| Scheduled jobs | GitHub Actions `.github/workflows/jobs.yml` → `POST /internal/jobs/demo-reset` every 6 hours, `POST /internal/jobs/email-check` every 30 minutes | Free |
+| Scheduled jobs | GitHub Actions `.github/workflows/jobs.yml` → `POST /internal/jobs/demo-reset` every 6 hours, `POST /internal/jobs/email-check` every 2 hours | Free |
 
 The container runs Spring profile `prod` (`src/main/resources/application-prod.yml`). That profile has
 **no defaults for secrets**: the app refuses to start if `APP_JWT_SECRET` or `APP_JOBS_TOKEN` is missing or blank.
@@ -266,9 +266,9 @@ compute also suspends when idle and resumes on the first query (Hikari's 20 s co
 month, shared by all its free web services, and a service uses hours only while awake. Parker's workspace
 already runs two other free bots. If the three together use up the 750 hours, **Render suspends every free
 web service in the workspace (all three) until the 1st of the next month**. With only demo-reset (every 6 hours, ~15 minutes awake
-each) this app used about 30 hours a month. **With `email-check` every 30 minutes it is woken twice an hour and
-stays up ~15 minutes after each call, so expect roughly half of every hour awake: about 360–400 hours a month.**
-Together with the two other bots that can approach the 750-hour pool, so check the workspace's usage under
+each) this app used about 30 hours a month. **With `email-check` every 2 hours it is woken 12 times a day and stays up ~15–20 minutes after each
+call: about 95 hours a month** (every 30 minutes would be ~360–400 hours, close to half the shared pool,
+which is why it runs every 2 hours). Check the workspace's usage under
 Billing → Monthly included usage after the first week. If it's tight, make `email-check` less frequent (edit
-its cron in `.github/workflows/jobs.yml`, e.g. `0 * * * *` for hourly; the job catches up on whatever arrived
+its cron in `.github/workflows/jobs.yml`, e.g. `15 */6 * * *` for every 6 hours; the job catches up on whatever arrived
 meanwhile). Never point an uptime pinger at it.
