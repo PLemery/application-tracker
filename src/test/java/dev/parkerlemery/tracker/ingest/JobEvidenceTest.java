@@ -33,6 +33,15 @@ class JobEvidenceTest {
 	}
 
 	@Test
+	void trustedSenderIsAStrongSignalOnce() {
+		EmailMessage oneWord = email("jane.doe@fernway.com", "Hello", "A recruiter will review it.");
+		assertThat(JobEvidence.score(oneWord)).isEqualTo(1);
+		assertThat(JobEvidence.score(oneWord, true)).isEqualTo(3);
+		// A trusted job site is still one strong sender signal, not two.
+		assertThat(JobEvidence.score(email("no-reply@us.greenhouse-mail.io", "Hello", "Thanks."), true)).isEqualTo(2);
+	}
+
+	@Test
 	void jobSiteSenderIsAStrongSignal() {
 		assertThat(JobEvidence.score(email("no-reply@us.greenhouse-mail.io", "Hello", "Thanks."))).isEqualTo(2);
 		assertThat(JobEvidence.score(email("acme@acme.wd5.myworkday.com", "Hello", "Thanks."))).isEqualTo(2);

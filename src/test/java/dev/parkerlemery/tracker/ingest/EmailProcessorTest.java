@@ -53,6 +53,9 @@ class EmailProcessorTest {
 	JdbcClient jdbc;
 
 	@Autowired
+	SenderRuleRepository senderRules;
+
+	@Autowired
 	Clock clock;
 
 	@Test
@@ -391,6 +394,89 @@ class EmailProcessorTest {
 		assertThat(appCount(u)).isZero();
 	}
 
+	@Test
+	void ignoredSenderAlertIsIgnoredNotQueued() {
+		long u = user();
+		ignore(u, "news@acme.example", "Acme Updates");
+		long email = store(u, unknown("<ign-1@mail>", "News@Acme.example", "Acme Updates"));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.IGNORED);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getNote()).isEqualTo("Ignored: you asked to ignore this sender");
+		assertThat(e.getDetectedStatus()).isEqualTo(DetectedStatus.UNKNOWN);
+		assertThat(e.getProcessedAt()).isNotNull();
+	}
+
+	@Test
+	void ignoredSenderNeverOverridesConfidentStatus() {
+		long u = user();
+		long app = track(u, "Brightpath Labs", "Software Engineer, New Grad", APPLIED);
+		EmailMessage rejection = EmailFixtures.load("lever-rejection.eml");
+		ignore(u, rejection.fromAddress(), rejection.fromName());
+		long email = store(u, rejection);
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+		assertThat(status(u, app)).isEqualTo(REJECTED);
+	}
+
+	@Test
+	void ignoredSenderNeverHidesARejectionSignal() {
+		long u = user();
+		track(u, "Lumora", "Backend Engineer", APPLIED);
+		// APPLIED capped at 0.85 by the rejection safety net: it still goes to review, not ignored.
+		EmailMessage confirmation = EmailFixtures.load("greenhouse-confirmation.eml");
+		ignore(u, confirmation.fromAddress(), confirmation.fromName());
+		long email = store(u, confirmation);
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(reload(u, email).getRule()).endsWith("+reject-signal");
+	}
+
+	@Test
+	void sharedAtsAddressIsDistinguishedByDisplayName() {
+		long u = user();
+		String ats = "no-reply@us.greenhouse-mail.io";
+		ignore(u, ats, "Lumora Hiring Team");
+		long lumora = store(u, unknown("<ats-lumora@mail>", ats, "Lumora Hiring Team"));
+		long fernway = store(u, unknown("<ats-fernway@mail>", ats, "Fernway Hiring Team"));
+
+		assertThat(processor.process(lumora)).isEqualTo(InboundEmailState.IGNORED);
+		assertThat(processor.process(fernway)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+	}
+
+	@Test
+	void trustedSenderLetsRecruiterConfirmationCreateApplication() {
+		// A confirmation from a plain company address with one job word ("recruiter"): job evidence 1 on its own.
+		long untrusted = user();
+		long before = store(untrusted, weakConfirmation("<weak-1@mail>"));
+		assertThat(processor.process(before)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(reload(untrusted, before).getNote()).isEqualTo("May not be about a job");
+
+		long u = user();
+		senderRules.upsert(u, "jane.doe@fernway.com", "Jane Doe", SenderRuleAction.TRUST, clock.instant());
+		long email = store(u, weakConfirmation("<weak-2@mail>"));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+		ApplicationDetails d = applications.get(u, reload(u, email).getApplicationId());
+		assertThat(d.companyName()).isEqualTo("Fernway");
+		assertThat(d.title()).isEqualTo("Java Developer");
+	}
+
+	@Test
+	void trustedSenderNeverLowersTheThreshold() {
+		long u = user();
+		track(u, "Lumora", "Backend Engineer", APPLIED);
+		EmailMessage confirmation = EmailFixtures.load("greenhouse-confirmation.eml");
+		senderRules.upsert(u, confirmation.fromAddress(), confirmation.fromName(), SenderRuleAction.TRUST,
+				clock.instant());
+		long email = store(u, confirmation);
+
+		// APPLIED at 0.85 (rejection safety net) stays below 0.9 for a trusted sender too.
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(reload(u, email).getNote()).isEqualTo("Not sure what this email means");
+	}
+
 	private long user() {
 		return testUsers.create().id();
 	}
@@ -416,6 +502,24 @@ class EmailProcessorTest {
 		return new EmailMessage(messageId, m.fromAddress(), m.fromName(), m.subject().replace("Fernway", "Lumora"),
 				m.sentAt(), m.bodyText().replace("Fernway", "Lumora").replace("Java Developer", "Platform Engineer"),
 				m.bulk());
+	}
+
+	private void ignore(long userId, String fromAddress, String fromName) {
+		senderRules.upsert(userId, fromAddress, fromName, SenderRuleAction.IGNORE, clock.instant());
+	}
+
+	/** An email the classifier can't read (UNKNOWN). */
+	private static EmailMessage unknown(String messageId, String fromAddress, String fromName) {
+		return new EmailMessage(messageId, fromAddress, fromName, "Weekend plans",
+				Instant.parse("2026-12-02T10:00:00Z"), "Hi Parker, are you free on Saturday?", false);
+	}
+
+	private static EmailMessage weakConfirmation(String messageId) {
+		return new EmailMessage(messageId, "jane.doe@fernway.com", "Jane Doe", "Java Developer",
+				Instant.parse("2026-12-02T10:00:00Z"),
+				"Hi Parker,\n\nThank you for applying to Fernway. Your application for Java Developer has been "
+						+ "received, and a recruiter will review it.\n\nBest,\nJane",
+				false);
 	}
 
 	private InboundEmail reload(long userId, long emailId) {

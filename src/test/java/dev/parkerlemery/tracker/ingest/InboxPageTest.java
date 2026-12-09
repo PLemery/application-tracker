@@ -53,6 +53,9 @@ class InboxPageTest {
 	ApplicationStatusService statuses;
 
 	@Autowired
+	SenderRuleRepository senderRules;
+
+	@Autowired
 	Clock clock;
 
 	@Test
@@ -306,6 +309,79 @@ class InboxPageTest {
 		// Another user's emails don't count.
 		assertThat(get(testUsers.create(), "/dashboard")).bodyText()
 			.containsPattern("<span[^>]*id=\"nav-inbox-count\"[^>]*></span>");
+	}
+
+	@Test
+	void dismissAndAcceptFormsOfferToRememberTheSender() {
+		TestUser u = testUsers.create();
+		long dismissed = pending(u.id(), "Dismiss me", SENT_AT, null, null);
+		long accepted = pending(u.id(), "Accept me", SENT_AT, null, null);
+
+		MvcTestResult page = get(u, "/inbox");
+		assertThat(page).bodyText()
+			.contains("Always ignore emails from Lumora Recruiting &lt;jobs@lumora.example&gt;")
+			.contains("Trust Lumora Recruiting &lt;jobs@lumora.example&gt; as a job sender")
+			.containsPattern("<input type=\"checkbox\" name=\"ignoreSender\" value=\"true\"")
+			.containsPattern("<input type=\"checkbox\" name=\"trustSender\" value=\"true\"");
+
+		assertThat(htmxPost(u, "/inbox/" + dismissed + "/dismiss", Map.of("ignoreSender", "true"))).hasStatusOk();
+		assertThat(htmxPost(u, "/inbox/" + accepted + "/accept",
+				Map.of("newCompanyName", "Lumora", "newTitle", "Backend Engineer", "trustSender", "true")))
+			.hasStatusOk();
+
+		assertThat(inbox.senderRules(u.id())).singleElement()
+			.satisfies(r -> assertThat(r.action()).isEqualTo(SenderRuleAction.TRUST));
+	}
+
+	@Test
+	void senderRuleNameWithMarkupIsEscaped() {
+		TestUser u = testUsers.create();
+		senderRules.upsert(u.id(), "x@evil.example", "<b>Evil</b>", SenderRuleAction.IGNORE, clock.instant());
+
+		MvcTestResult page = get(u, "/inbox?tab=handled");
+		assertThat(page).hasStatusOk();
+		assertThat(page).bodyText()
+			.contains("Sender rules")
+			.contains("&lt;b&gt;Evil&lt;/b&gt;")
+			.doesNotContain("<b>Evil</b>")
+			.contains("x@evil.example");
+	}
+
+	@Test
+	void removeRuleFromHandledTab() {
+		TestUser u = testUsers.create();
+		TestUser other = testUsers.create();
+		senderRules.upsert(u.id(), "news@acme.example", "Acme", SenderRuleAction.IGNORE, clock.instant());
+		long ruleId = inbox.senderRules(u.id()).getFirst().id();
+
+		MvcTestResult page = get(u, "/inbox?tab=handled");
+		assertThat(page).bodyText()
+			.contains("id=\"sender-rule-" + ruleId + "\"")
+			.contains("action=\"/inbox/sender-rules/" + ruleId + "/delete\"")
+			.contains("hx-post=\"/inbox/sender-rules/" + ruleId + "/delete\"")
+			.contains("name=\"_csrf\"")
+			.contains("Ignore");
+		assertThat(get(u, "/inbox")).bodyText().doesNotContain("Sender rules");
+
+		// Another user's rule is a 404, and CSRF is required.
+		assertThat(htmxPost(other, "/inbox/sender-rules/" + ruleId + "/delete", Map.of()))
+			.hasStatus(HttpStatus.NOT_FOUND);
+		assertThat(mvc.post().uri("/inbox/sender-rules/" + ruleId + "/delete").with(PageAuth.as(u)))
+			.hasStatus(HttpStatus.FORBIDDEN);
+		assertThat(inbox.senderRules(u.id())).hasSize(1);
+
+		MvcTestResult removed = htmxPost(u, "/inbox/sender-rules/" + ruleId + "/delete", Map.of());
+		assertThat(removed).hasStatusOk();
+		assertThat(removed).bodyText().doesNotContain("<html").doesNotContain("news@acme.example");
+		assertThat(inbox.senderRules(u.id())).isEmpty();
+
+		// Without htmx: a redirect back to the handled tab.
+		senderRules.upsert(u.id(), "news@acme.example", "Acme", SenderRuleAction.IGNORE, clock.instant());
+		long again = inbox.senderRules(u.id()).getFirst().id();
+		assertThat(post(u, "/inbox/sender-rules/" + again + "/delete", Map.of(), false, null))
+			.hasStatus(HttpStatus.FOUND)
+			.hasRedirectedUrl("/inbox?tab=handled");
+		assertThat(inbox.senderRules(u.id())).isEmpty();
 	}
 
 	private MvcTestResult get(TestUser u, String uri) {

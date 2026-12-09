@@ -3,7 +3,8 @@
 <!--/*
   One email's page, and the fragments the inbox list and its htmx actions use:
   - item: an email. Pending: what was detected, the body, the "Apply to an application" and
-    "Create a new application" forms and Dismiss. Handled: its outcome and, where allowed, Reopen.
+    "Create a new application" forms and Dismiss (each can also remember the sender: trust on accept,
+    ignore on dismiss). Handled: its outcome and, where allowed, Reopen.
     Needs `item`, `options` (all the user's applications), `statuses`; `itemError` shows an action's error.
   - result: the one-line result that replaces an item after an htmx action (`result`, InboxPageController.Result).
   Email content is untrusted: everything from it is shown with th:text / th:value only (escaped).
@@ -19,14 +20,15 @@
   <article th:fragment="item" th:id="${'inbox-item-' + item.id()}" class="app-inbox-item"
            th:with="detected=${item.detectedStatus() == null ? null : item.detectedStatus().toStatus().orElse(null)},
                     pending=${item.state().name() == 'PENDING_REVIEW'},
-                    subject=${#strings.isEmpty(item.subject()) ? '(no subject)' : item.subject()}">
+                    subject=${#strings.isEmpty(item.subject()) ? '(no subject)' : item.subject()},
+                    sender=${(#strings.isEmpty(item.fromName()) ? '' : item.fromName() + ' ') + '<' + item.fromAddress() + '>'}">
     <header>
       <h2 class="app-inbox-subject" th:if="${itemPage == true}" th:text="${subject}">Your application</h2>
       <h2 class="app-inbox-subject" th:unless="${itemPage == true}">
         <a th:href="@{/inbox/{id}(id=${item.id()})}" th:text="${subject}">Your application</a>
       </h2>
       <p class="app-inbox-meta">
-        <span th:if="${item.fromName()}" th:text="${item.fromName()}">Lumora Recruiting</span>
+        <span th:if="${!#strings.isEmpty(item.fromName())}" th:text="${item.fromName()}">Lumora Recruiting</span>
         <span class="app-muted" th:text="${item.fromAddress()}">jobs@lumora.example</span>
         <span class="app-muted" th:text="${@dateFormats.dateTime(item.receivedAt(), userZone)}">Nov 20, 2026, 3:30 PM</span>
       </p>
@@ -101,6 +103,10 @@
                     th:text="${s.label()}">Rejected</option>
           </select>
         </label>
+        <label>
+          <input type="checkbox" name="trustSender" value="true">
+          <span th:text="${'Trust ' + sender + ' as a job sender'}">Trust Lumora Recruiting &lt;jobs@lumora.example&gt; as a job sender</span>
+        </label>
         <button type="submit" class="app-auto">Apply</button>
       </form>
 
@@ -123,6 +129,10 @@
             <option th:each="s : ${statuses}" th:value="${s.name()}" th:selected="${detected != null ? s == detected : s.name() == 'APPLIED'}" th:text="${s.label()}">Applied</option>
           </select>
         </label>
+        <label>
+          <input type="checkbox" name="trustSender" value="true">
+          <span th:text="${'Trust ' + sender + ' as a job sender'}">Trust Lumora Recruiting &lt;jobs@lumora.example&gt; as a job sender</span>
+        </label>
         <button type="submit" class="secondary app-auto">Create application</button>
       </form>
     </div>
@@ -130,6 +140,10 @@
     <footer th:if="${pending}">
       <form class="app-inline-form" th:action="@{/inbox/{id}/dismiss(id=${item.id()})}" method="post"
             th:attr="hx-post=@{/inbox/{id}/dismiss(id=${item.id()})}" hx-target="closest article" hx-swap="outerHTML">
+        <label>
+          <input type="checkbox" name="ignoreSender" value="true">
+          <span th:text="${'Always ignore emails from ' + sender}">Always ignore emails from Lumora Recruiting &lt;jobs@lumora.example&gt;</span>
+        </label>
         <button type="submit" class="secondary outline app-auto">Dismiss</button>
       </form>
     </footer>

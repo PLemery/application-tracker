@@ -5,6 +5,7 @@ import java.util.List;
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -59,10 +60,24 @@ class InboxApiController {
 		return inbox.accept(userId, id, command);
 	}
 
+	/** {@code ignoreSender=true} also ignores the sender's future emails that the pipeline can't act on. */
 	@PostMapping("/{id}/dismiss")
 	@ResponseStatus(HttpStatus.NO_CONTENT)
-	void dismiss(@CurrentUserId long userId, @PathVariable long id) {
-		inbox.dismiss(userId, id);
+	void dismiss(@CurrentUserId long userId, @PathVariable long id,
+			@RequestParam(defaultValue = "false") boolean ignoreSender) {
+		inbox.dismiss(userId, id, ignoreSender);
+	}
+
+	/** The user's sender rules (learned from dismiss with {@code ignoreSender} and accept with {@code trustSender}). */
+	@GetMapping("/sender-rules")
+	List<SenderRuleView> senderRules(@CurrentUserId long userId) {
+		return inbox.senderRules(userId);
+	}
+
+	@DeleteMapping("/sender-rules/{ruleId}")
+	@ResponseStatus(HttpStatus.NO_CONTENT)
+	void deleteSenderRule(@CurrentUserId long userId, @PathVariable long ruleId) {
+		inbox.deleteSenderRule(userId, ruleId);
 	}
 
 	/** Sends a linked, ignored or dismissed email back to review. */

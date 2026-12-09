@@ -42,6 +42,8 @@ class InboxPageController {
 
 	static final String REOPENED = "Moved back to review.";
 
+	static final String RULE_REMOVED = "Sender rule removed.";
+
 	static final String UNKNOWN_APPLICATION = "Choose an application";
 
 	static final String UNKNOWN_STATUS = "Choose a status";
@@ -53,6 +55,8 @@ class InboxPageController {
 	private static final String ITEM = "inbox/item :: item";
 
 	private static final String RESULT = "inbox/item :: result";
+
+	private static final String RULE_REMOVED_FRAGMENT = "inbox/list :: sender-rule-removed";
 
 	private final InboxService inbox;
 
@@ -70,6 +74,7 @@ class InboxPageController {
 		model.addAttribute("tab", handled ? "handled" : "review");
 		model.addAttribute("items", handled ? inbox.handled(userId, InboxApiController.DEFAULT_HANDLED_LIMIT)
 				: inbox.pending(userId));
+		model.addAttribute("senderRules", handled ? inbox.senderRules(userId) : List.of());
 		addFormModel(userId, model, !handled);
 		return "inbox/list";
 	}
@@ -91,20 +96,23 @@ class InboxPageController {
 	String accept(@CurrentUserId long userId, @PathVariable long id,
 			@RequestParam(required = false) String applicationId, @RequestParam(required = false) String status,
 			@RequestParam(required = false) String newCompanyName, @RequestParam(required = false) String newTitle,
-			HttpServletRequest request, HttpServletResponse response, Model model, RedirectAttributes redirect) {
+			@RequestParam(defaultValue = "false") boolean trustSender, HttpServletRequest request,
+			HttpServletResponse response, Model model, RedirectAttributes redirect) {
 		return action(userId, id, request, response, model, redirect, () -> {
 			AcceptCommand cmd = new AcceptCommand(parseId(applicationId), parseStatus(status),
-					checkLength(newCompanyName), checkLength(newTitle));
+					checkLength(newCompanyName), checkLength(newTitle), trustSender);
 			InboxItem item = inbox.accept(userId, id, cmd);
 			return outcome(userId, item, cmd);
 		});
 	}
 
+	/** A checked "Always ignore emails from …" box ({@code ignoreSender}) also saves an ignore rule. */
 	@PostMapping("/{id}/dismiss")
-	String dismiss(@CurrentUserId long userId, @PathVariable long id, HttpServletRequest request,
+	String dismiss(@CurrentUserId long userId, @PathVariable long id,
+			@RequestParam(defaultValue = "false") boolean ignoreSender, HttpServletRequest request,
 			HttpServletResponse response, Model model, RedirectAttributes redirect) {
 		return action(userId, id, request, response, model, redirect, () -> {
-			inbox.dismiss(userId, id);
+			inbox.dismiss(userId, id, ignoreSender);
 			return new Result(id, DISMISSED, null, false);
 		});
 	}
@@ -116,6 +124,21 @@ class InboxPageController {
 			inbox.reopen(userId, id);
 			return new Result(id, REOPENED, null, false);
 		});
+	}
+
+	/**
+	 * Removes one of the user's sender rules (another user's is a 404 page). With htmx the rule's row is swapped for
+	 * nothing; without, a redirect to the handled tab with a flash.
+	 */
+	@PostMapping("/sender-rules/{ruleId}/delete")
+	String deleteSenderRule(@CurrentUserId long userId, @PathVariable long ruleId, HttpServletRequest request,
+			RedirectAttributes redirect) {
+		inbox.deleteSenderRule(userId, ruleId);
+		if (HtmxRedirects.isHtmx(request)) {
+			return RULE_REMOVED_FRAGMENT;
+		}
+		redirect.addFlashAttribute("message", RULE_REMOVED);
+		return "redirect:/inbox?tab=handled";
 	}
 
 	/**

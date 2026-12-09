@@ -261,6 +261,11 @@ public class RuleClassifier implements EmailClassifier {
 		return new int[] { sentenceStart, sentenceEnd };
 	}
 
+	/** Whether the rejection safety net capped this classification (it holds rejection vocabulary). */
+	static boolean isRejectionCapped(Classification classification) {
+		return classification.rule() != null && classification.rule().endsWith(CAPPED_SUFFIX);
+	}
+
 	/** Subject, a blank line, and the first {@link #BODY_CHARS} of the body, normalized. */
 	static String text(EmailMessage email) {
 		return normalize(email.subject()) + "\n\n" + normalize(bodyStart(email));

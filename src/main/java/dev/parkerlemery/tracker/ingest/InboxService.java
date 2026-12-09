@@ -65,6 +65,8 @@ public class InboxService {
 
 	private final InboundEmailRepository emails;
 
+	private final SenderRuleRepository senderRules;
+
 	private final JobApplicationService applications;
 
 	private final ApplicationStatusService statuses;
@@ -77,9 +79,10 @@ public class InboxService {
 
 	private final Clock clock;
 
-	InboxService(InboundEmailRepository emails, JobApplicationService applications, ApplicationStatusService statuses,
-			UserService users, DateFormats dates, JdbcClient jdbc, Clock clock) {
+	InboxService(InboundEmailRepository emails, SenderRuleRepository senderRules, JobApplicationService applications,
+			ApplicationStatusService statuses, UserService users, DateFormats dates, JdbcClient jdbc, Clock clock) {
 		this.emails = emails;
+		this.senderRules = senderRules;
 		this.applications = applications;
 		this.statuses = statuses;
 		this.users = users;
@@ -137,15 +140,47 @@ public class InboxService {
 			outcome = "Created application";
 		}
 		resolve(email, InboundEmailState.ACCEPTED, appId, ACCEPTED_PREFIX + outcome);
+		if (cmd.trustSender()) {
+			remember(userId, email, SenderRuleAction.TRUST);
+		}
 		return item(userId, email);
 	}
 
 	/** Puts a pending email aside with no effect on any application. */
 	@Transactional
 	public void dismiss(long userId, long id) {
+		dismiss(userId, id, false);
+	}
+
+	/**
+	 * Puts a pending email aside with no effect on any application; with {@code ignoreSender}, the sender's future
+	 * emails that the pipeline can't act on are ignored instead of queued (a {@link SenderRuleAction#IGNORE} rule).
+	 */
+	@Transactional
+	public void dismiss(long userId, long id, boolean ignoreSender) {
 		InboundEmail email = requireOwned(userId, id);
 		requireState(email, EnumSet.of(InboundEmailState.PENDING_REVIEW), ALREADY_HANDLED);
 		resolve(email, InboundEmailState.DISMISSED, email.getApplicationId(), NOTE_DISMISSED);
+		if (ignoreSender) {
+			remember(userId, email, SenderRuleAction.IGNORE);
+		}
+	}
+
+	/** The user's sender rules, by address then display name. */
+	@Transactional(readOnly = true)
+	public List<SenderRuleView> senderRules(long userId) {
+		return senderRules.findByUserIdOrderByFromAddressAscFromNameAscIdAsc(userId)
+			.stream()
+			.map(SenderRule::toView)
+			.toList();
+	}
+
+	/** Removes one of the user's sender rules; another user's (or a missing) rule is a 404. */
+	@Transactional
+	public void deleteSenderRule(long userId, long ruleId) {
+		if (senderRules.deleteOwned(ruleId, userId) == 0) {
+			throw new NotFoundException("Sender rule");
+		}
 	}
 
 	/** Sends a linked, ignored or dismissed email back to review. */
@@ -236,6 +271,11 @@ public class InboxService {
 
 	private static boolean present(String s) {
 		return s != null && !s.isBlank();
+	}
+
+	/** Saves a rule for the email's sender (address and display name), replacing any rule it already has. */
+	private void remember(long userId, InboundEmail email, SenderRuleAction action) {
+		senderRules.upsert(userId, email.getFromAddress(), email.getFromName(), action, now());
 	}
 
 	private InboundEmail requireOwned(long userId, long id) {

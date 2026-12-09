@@ -2,8 +2,10 @@
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
 <!--/*
   The inbox: emails waiting for review (oldest first) or handled ones (newest first). Each email is
-  the `item` fragment from inbox/item.html; its htmx actions swap only that email. No inline scripts
-  or styles (CSP).
+  the `item` fragment from inbox/item.html; its htmx actions swap only that email. The handled tab
+  also lists the sender rules (`senderRules`), each with Remove; removing one with htmx swaps its row
+  for the empty `sender-rule-removed` fragment. Sender names come from emails: th:text only.
+  No inline scripts or styles (CSP).
 */-->
 <head th:replace="~{layout :: head('Inbox')}"></head>
 <body>
@@ -36,6 +38,27 @@
   <th:block th:each="item : ${items}">
     <article th:replace="~{inbox/item :: item}"></article>
   </th:block>
+
+  <section th:if="${tab == 'handled'}" class="app-sender-rules" aria-labelledby="sender-rules-heading">
+    <h2 id="sender-rules-heading">Sender rules</h2>
+    <p th:if="${senderRules.isEmpty()}" class="app-muted">
+      No sender rules yet. Tick "Always ignore" when you dismiss an email, or "Trust" when you accept one.</p>
+    <ul th:unless="${senderRules.isEmpty()}" class="app-items">
+      <li th:each="r : ${senderRules}" th:id="${'sender-rule-' + r.id()}">
+        <div class="app-item-head">
+          <span class="app-tag" th:text="${r.action().name() == 'IGNORE' ? 'Ignore' : 'Trust'}">Ignore</span>
+          <span th:if="${!#strings.isEmpty(r.fromName())}" th:text="${r.fromName()}">Lumora Hiring Team</span>
+          <span class="app-muted" th:text="${r.fromAddress()}">no-reply@us.greenhouse-mail.io</span>
+          <form class="app-inline-form" th:action="@{/inbox/sender-rules/{id}/delete(id=${r.id()})}" method="post"
+                th:attr="hx-post=@{/inbox/sender-rules/{id}/delete(id=${r.id()})}" hx-target="closest li"
+                hx-swap="outerHTML">
+            <button type="submit" class="secondary outline app-small">Remove</button>
+          </form>
+        </div>
+      </li>
+    </ul>
+  </section>
+  <th:block th:fragment="sender-rule-removed"></th:block>
 </main>
 <footer th:replace="~{layout :: footer}"></footer>
 </body>

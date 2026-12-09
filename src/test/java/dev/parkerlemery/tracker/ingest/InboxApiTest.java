@@ -223,6 +223,65 @@ class InboxApiTest {
 		assertThat(emails.findById(email).orElseThrow().getState()).isEqualTo(InboundEmailState.PENDING_REVIEW);
 	}
 
+	@Test
+	void senderRulesFromDismissAndAcceptAreListedAndRemoved() {
+		TestUser u = testUsers.create();
+		long dismissed = pending(u.id(), null, null);
+		long accepted = pending(u.id(), null, null);
+
+		assertThat(mvc.post().uri("/api/v1/inbox/" + dismissed + "/dismiss?ignoreSender=true")
+			.with(apiAuth.bearer(u))).hasStatus(HttpStatus.NO_CONTENT);
+		MvcTestResult list = mvc.get().uri("/api/v1/inbox/sender-rules").with(apiAuth.bearer(u)).exchange();
+		assertThat(list).hasStatusOk();
+		assertThat(list).bodyJson().extractingPath("$.length()").isEqualTo(1);
+		assertThat(list).bodyJson().extractingPath("$[0].fromAddress").isEqualTo("jobs@lumora.example");
+		assertThat(list).bodyJson().extractingPath("$[0].fromName").isEqualTo("Lumora Recruiting");
+		assertThat(list).bodyJson().extractingPath("$[0].action").isEqualTo("IGNORE");
+
+		assertThat(accept(u, accepted, """
+				{"newCompanyName":"Lumora","newTitle":"Backend Engineer","trustSender":true}
+				""")).hasStatusOk();
+		MvcTestResult replaced = mvc.get().uri("/api/v1/inbox/sender-rules").with(apiAuth.bearer(u)).exchange();
+		assertThat(replaced).bodyJson().extractingPath("$.length()").isEqualTo(1);
+		assertThat(replaced).bodyJson().extractingPath("$[0].action").isEqualTo("TRUST");
+
+		long ruleId = ((Number) com.jayway.jsonpath.JsonPath.read(body(replaced), "$[0].id")).longValue();
+		assertThat(mvc.delete().uri("/api/v1/inbox/sender-rules/" + ruleId).with(apiAuth.bearer(u)))
+			.hasStatus(HttpStatus.NO_CONTENT);
+		assertThat(mvc.get().uri("/api/v1/inbox/sender-rules").with(apiAuth.bearer(u))).bodyJson()
+			.extractingPath("$.length()")
+			.isEqualTo(0);
+	}
+
+	@Test
+	void otherUsersSenderRuleIs404() {
+		TestUser owner = testUsers.create();
+		TestUser other = testUsers.create();
+		long email = pending(owner.id(), null, null);
+		assertThat(mvc.post().uri("/api/v1/inbox/" + email + "/dismiss?ignoreSender=true")
+			.with(apiAuth.bearer(owner))).hasStatus(HttpStatus.NO_CONTENT);
+		MvcTestResult list = mvc.get().uri("/api/v1/inbox/sender-rules").with(apiAuth.bearer(owner)).exchange();
+		long ruleId = ((Number) com.jayway.jsonpath.JsonPath.read(body(list), "$[0].id")).longValue();
+
+		assertNotFound(mvc.delete().uri("/api/v1/inbox/sender-rules/" + ruleId).with(apiAuth.bearer(other)).exchange());
+		assertThat(mvc.get().uri("/api/v1/inbox/sender-rules").with(apiAuth.bearer(other))).bodyJson()
+			.extractingPath("$.length()")
+			.isEqualTo(0);
+		assertThat(mvc.get().uri("/api/v1/inbox/sender-rules").with(apiAuth.bearer(owner))).bodyJson()
+			.extractingPath("$.length()")
+			.isEqualTo(1);
+		assertThat(mvc.get().uri("/api/v1/inbox/sender-rules")).hasStatus(HttpStatus.UNAUTHORIZED);
+	}
+
+	private static String body(MvcTestResult result) {
+		try {
+			return result.getResponse().getContentAsString();
+		}
+		catch (java.io.UnsupportedEncodingException ex) {
+			throw new IllegalStateException(ex);
+		}
+	}
+
 	private void assertNotFound(MvcTestResult result) {
 		assertThat(result).hasStatus(HttpStatus.NOT_FOUND).hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
 	}

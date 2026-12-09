@@ -32,9 +32,14 @@ final class JobEvidence {
 
 	/** The email's score: sender, subject and the first {@value RuleClassifier#BODY_CHARS} body chars. */
 	static int score(EmailMessage email) {
+		return score(email, false);
+	}
+
+	/** As {@link #score(EmailMessage)}; a sender the user trusts is a strong signal, as a job site is. */
+	static int score(EmailMessage email, boolean trustedSender) {
 		String text = RuleClassifier.text(email);
 		int score = 0;
-		if (Names.isJobSiteSender(email.fromAddress())) {
+		if (trustedSender || Names.isJobSiteSender(email.fromAddress())) {
 			score += STRONG;
 		}
 		score += STRONG * count(STRONG_PHRASES, text);

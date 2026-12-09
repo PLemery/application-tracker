@@ -53,12 +53,16 @@ public class EmailProcessor {
 
 	static final String NOTE_FAILED = "Couldn't process automatically: ";
 
+	static final String NOTE_IGNORED_SENDER = "Ignored: you asked to ignore this sender";
+
 	/** Statuses past {@code APPLIED}: a confirmation for one of these is old news, not a move back. */
 	private static final Set<ApplicationStatus> PAST_APPLIED = EnumSet.of(ApplicationStatus.OA,
 			ApplicationStatus.INTERVIEW, ApplicationStatus.OFFER, ApplicationStatus.REJECTED, ApplicationStatus.GHOSTED,
 			ApplicationStatus.WITHDRAWN);
 
 	private final InboundEmailRepository emails;
+
+	private final SenderRuleRepository senderRules;
 
 	private final EmailClassifier classifier;
 
@@ -74,10 +78,11 @@ public class EmailProcessor {
 
 	private final Clock clock;
 
-	EmailProcessor(InboundEmailRepository emails, EmailClassifier classifier, EmailFieldExtractor extractor,
-			EmailMatcher matcher, JobApplicationService applications, ApplicationStatusService statuses,
-			JdbcClient jdbc, Clock clock) {
+	EmailProcessor(InboundEmailRepository emails, SenderRuleRepository senderRules, EmailClassifier classifier,
+			EmailFieldExtractor extractor, EmailMatcher matcher, JobApplicationService applications,
+			ApplicationStatusService statuses, JdbcClient jdbc, Clock clock) {
 		this.emails = emails;
+		this.senderRules = senderRules;
 		this.classifier = classifier;
 		this.extractor = extractor;
 		this.matcher = matcher;
@@ -99,10 +104,19 @@ public class EmailProcessor {
 
 		Classification classification = classifier.classify(message);
 		EmailExtraction extraction = extractor.extract(message);
-		List<MatchCandidate> candidates = candidates(userId);
-		MatchResult match = matcher.match(message, extraction, classification.status(), candidates);
-
-		Outcome outcome = decide(userId, email, message, classification, extraction, match, candidates);
+		SenderRuleAction rule = senderRules.find(userId, email.getFromAddress(), email.getFromName())
+			.map(SenderRule::getAction)
+			.orElse(null);
+		Outcome outcome;
+		if (rule == SenderRuleAction.IGNORE && ignorable(classification)) {
+			outcome = new Outcome(InboundEmailState.IGNORED, null, null, NOTE_IGNORED_SENDER);
+		}
+		else {
+			List<MatchCandidate> candidates = candidates(userId);
+			MatchResult match = matcher.match(message, extraction, classification.status(), candidates);
+			outcome = decide(userId, email, message, classification, extraction, match, candidates,
+					rule == SenderRuleAction.TRUST);
+		}
 		email.recordOutcome(outcome.state(), classification.status(), confidence(classification.confidence()),
 				classification.rule(), extraction.company(), extraction.title(), outcome.applicationId(),
 				outcome.candidateIds(), outcome.note(), now());
@@ -125,8 +139,21 @@ public class EmailProcessor {
 		emails.saveAndFlush(email);
 	}
 
+	/**
+	 * Whether an ignored sender's email may be ignored: only one the pipeline couldn't act on anyway (IGNORE, UNKNOWN
+	 * or below the threshold), and never a possible rejection (a detected rejection at any confidence, or a
+	 * classification the rejection safety net capped). A confident status is never overridden.
+	 */
+	static boolean ignorable(Classification classification) {
+		if (classification.status() == DetectedStatus.REJECTED || RuleClassifier.isRejectionCapped(classification)) {
+			return false;
+		}
+		return classification.status() == DetectedStatus.IGNORE || classification.status() == DetectedStatus.UNKNOWN
+				|| classification.confidence() < THRESHOLD;
+	}
+
 	private Outcome decide(long userId, InboundEmail email, EmailMessage message, Classification classification,
-			EmailExtraction extraction, MatchResult match, List<MatchCandidate> candidates) {
+			EmailExtraction extraction, MatchResult match, List<MatchCandidate> candidates, boolean trustedSender) {
 		Long linked = match.kind() == MatchResult.Kind.MATCHED ? match.applicationId() : null;
 		// Rows 1 and 2: nothing to act on.
 		if (classification.status() == DetectedStatus.IGNORE && classification.confidence() >= THRESHOLD) {
@@ -141,7 +168,7 @@ public class EmailProcessor {
 			case MATCHED -> matched(userId, email, match.applicationId(), to, candidates);
 			// Row 8.
 			case AMBIGUOUS -> new Outcome(InboundEmailState.PENDING_REVIEW, null, candidateIds(match), NOTE_AMBIGUOUS);
-			case NONE -> unmatched(userId, email, message, to, extraction);
+			case NONE -> unmatched(userId, email, message, to, extraction, trustedSender);
 		};
 	}
 
@@ -172,10 +199,10 @@ public class EmailProcessor {
 		return new Outcome(InboundEmailState.AUTO_APPLIED, appId, null, "Moved to " + to.label());
 	}
 
-	/** Rows 9 and 10. */
+	/** Rows 9 and 10. A trusted sender adds job evidence; it never changes the confidence threshold. */
 	private Outcome unmatched(long userId, InboundEmail email, EmailMessage message, ApplicationStatus to,
-			EmailExtraction extraction) {
-		boolean aboutAJob = JobEvidence.score(message) >= JobEvidence.REQUIRED;
+			EmailExtraction extraction, boolean trustedSender) {
+		boolean aboutAJob = JobEvidence.score(message, trustedSender) >= JobEvidence.REQUIRED;
 		if (to == ApplicationStatus.APPLIED && extraction.confidence() >= THRESHOLD && aboutAJob) {
 			CreateApplicationCommand cmd = new CreateApplicationCommand(extraction.company(), extraction.title(), null,
 					null, foundVia(email.getFromAddress()), null, null, null, null, null, null, null,
