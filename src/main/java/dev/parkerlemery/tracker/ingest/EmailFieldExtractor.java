@@ -55,6 +55,12 @@ public class EmailFieldExtractor {
 			// iCIMS subject: "Thank You from Contoso® - Data Analyst, Summer 2027 Application"
 			Template.subject("\\Athank(?:s|\\h+you)\\h+from\\h+(?<company>[^\\n]{1,100}?)\\h+[-–]\\h+(?<title>[^\\n]{1,200}?)\\h+application\\h*$",
 					true),
+			// Recruiter subject: "Phone Interview with Contoso- AI Solutions Intern"
+			Template.subject("\\A(?:(?:re|fwd?|confirmed|reminder)\\h*:\\h*)*(?:(?:phone|video|technical|virtual|onsite|on-site|final|teams|zoom)\\h+)?interview\\h+with\\h+(?<company>[^\\n\\-–|]{1,100}?)\\h*[-–|]\\h*(?<title>[^\\n]{1,200}?)\\h*$",
+					true),
+			// Subject: "Contoso Application Received"; never a rental, loan or school application
+			Template.subject("\\A(?!(?:rental|lease|housing|loan|credit|admissions?|student|your|job)\\b)(?<company>[^\\n|:]{1,100}?)\\h+application\\h+(?:received|confirmation|submitted)\\h*[!.]?\\h*$",
+					false),
 			// Workday subject: "We are reviewing your application for Summer 2027 Analytics Internship"
 			Template.subject("\\Awe(?:'re|\\h+are)\\h+(?:currently\\h+)?reviewing\\h+your\\h+application\\h+for\\h+(?:the\\h+)?(?<title>[^\\n]{1,200}?)\\h*$",
 					false),
@@ -107,6 +113,16 @@ public class EmailFieldExtractor {
 			// SmartRecruiters: "Your application to Tailwind WTS has been received!"
 			Template.text("\\byour application to (?<company>[^\\n.!?,;:()]{1,200}?) (?:has been|was) (?:successfully )?(?:received|submitted)\\b",
 					false),
+			// "We have received your application to Software Engineer Intern, Software Systems [Summer 2027]."
+			Template.text("\\breceived your application to (?:the )?(?<title>[^\\n.!?]{0,150}?\\b" + TITLE_JOB_WORD
+					+ "\\b[^\\n.!?]{0,80}?)(?=\\h*(?:[.!?\\n]|\\z))", false),
+			// iCIMS: "Thank you very much for your recent application to T. Contoso Company." Never a location code
+			// ("…application to SPR01-Springfield").
+			Template.text("\\byour (?:recent )?application to (?!(?-i:the)\\b)(?<company>(?:[A-Z]\\.\\h)?[^\\n.!?,;:()\\d]{1,200}?)"
+					+ COMPANY_END, false),
+			// Recruiter: "would like to move you forward for the Data Analyst Intern role at Contoso"
+			Template.text("\\b(?:move|moving|advance|advancing) you (?:forward )?for the (?<title>" + VALUE
+					+ ") (?:position|role|opening) (?:at|with) " + COMPANY, true),
 			// LinkedIn: "your application was sent to Fernway"
 			Template.text("\\byour application was sent to " + COMPANY, false),
 			// "a career at Contoso", "employment opportunities with Contoso", "your interest in working for Contoso"
@@ -218,6 +234,14 @@ public class EmailFieldExtractor {
 	/** A trailing requisition id: "( R12345 )", "(2025-0001)", "(C1234567)"; never "(Summer 2027)". */
 	private static final Pattern TRAILING_REQUISITION = Pattern.compile("\\s*\\(\\s*[A-Z]{0,3}[-_]?\\d[\\d-]{3,}\\s*\\)?\\s*$");
 
+	/** A trailing part of a company name that is not the company: "Contoso (University)", "Contoso Job Ads". */
+	private static final Pattern COMPANY_NOISE_TAIL = Pattern.compile("\\s*\\([^()]*\\)\\s*$|\\s+job\\s+ads?\\s*$",
+			Pattern.CASE_INSENSITIVE);
+
+	/** Workday: "Thank you for your interest in the Software Engineering Intern position." (no company named). */
+	private static final Pattern WORKDAY_INTEREST_TITLE = compile(
+			"\\binterest in the (?<title>[^\\n.!?:]{1,200}?) (?:position|role)\\b");
+
 	/** Trademark signs: "Contoso®". */
 	private static final Pattern MARKS = Pattern.compile("[®™©]");
 
@@ -247,6 +271,15 @@ public class EmailFieldExtractor {
 						title = foundTitle;
 					}
 				}
+			}
+		}
+		String host = email.fromAddress() == null ? ""
+				: email.fromAddress().substring(email.fromAddress().lastIndexOf('@') + 1);
+		if (title == null && isUnder(host, List.of("myworkday.com", "workday.com"))) {
+			// On a Workday sender this opening is a confirmation's; elsewhere it as often opens a rejection.
+			Matcher m = WORKDAY_INTEREST_TITLE.matcher(body);
+			if (m.find()) {
+				title = valid(m.group("title"), false);
 			}
 		}
 		if (company == null) {
@@ -332,6 +365,9 @@ public class EmailFieldExtractor {
 		value = LEADING_THE.matcher(value).replaceFirst("");
 		if (!company) {
 			value = TRAILING_REQUISITION.matcher(value).replaceFirst("");
+		}
+		else {
+			value = COMPANY_NOISE_TAIL.matcher(value).replaceFirst("");
 		}
 		String trimmed = TRAILING_PUNCTUATION.matcher(value).replaceFirst("");
 		// Keep a closing parenthesis that closes one in the value: "Data Analyst (Summer 2027)".

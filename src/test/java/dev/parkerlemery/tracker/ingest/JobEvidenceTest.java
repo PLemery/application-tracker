@@ -93,6 +93,29 @@ class JobEvidenceTest {
 		assertThat(JobEvidence.score(admissions)).isLessThan(JobEvidence.REQUIRED);
 	}
 
+	// Tuning round 2, addendum.
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"Thanks for applying to the Software Engineer Intern (2027 Summer U.S.) position at Contoso. Your application has been received.",
+			"Thanks for applying for the Software Engineering Intern, iOS (Summer 2027) at Contoso! We've received your application.",
+			"Thanks for applying to Contoso! We'll reach out to schedule an intro call and tell you how our interview process works." })
+	void companyDomainConfirmationsAreAboutAJob(String body) {
+		assertThat(JobEvidence.score(email("no-reply@contoso.com", "Thanks for applying", body)))
+			.isGreaterThanOrEqualTo(JobEvidence.REQUIRED);
+	}
+
+	@Test
+	void admissionsAndRentalsStayOut() {
+		assertThat(JobEvidence.score(email("admissions@contoso.edu", "Thank you for your application",
+				"Thank you for your application for admission to Contoso University. Your login information for your "
+						+ "student portal is below.")))
+			.isLessThan(JobEvidence.REQUIRED);
+		assertThat(JobEvidence.score(email("leasing@contoso.entrata.com", "Rental application received",
+				"Thank you for your rental application. All applicants/guarantors must sign the lease documents.")))
+			.isLessThan(JobEvidence.REQUIRED);
+	}
+
 	private static EmailMessage email(String from, String subject, String body) {
 		return new EmailMessage("<t@x>", from, null, subject, Instant.EPOCH, body);
 	}

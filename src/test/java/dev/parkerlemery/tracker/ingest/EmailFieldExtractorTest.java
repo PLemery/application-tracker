@@ -343,6 +343,70 @@ class EmailFieldExtractorTest {
 		assertThat(extract(subject, body).title()).isEqualTo(title);
 	}
 
+	// Tuning round 2, addendum.
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
+			"Thank you for applying | Thanks for applying to Contoso LLC.. Your application has been received. | Contoso LLC",
+			"Thank you | Thank you very much for your recent application to T. Contoso Company. We will review it. | T. Contoso Company",
+			"Contoso Application Received | Your application has been received and is under review. | Contoso" })
+	void extractsCompanyOnlyConfirmations(String subject, String body, String company) {
+		EmailExtraction result = extract(subject, body);
+
+		assertThat(result.company()).isEqualTo(company);
+		assertThat(result.title()).isNull();
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = { "Contoso (University) | Contoso", "Contoso Job Ads | Contoso" })
+	void displayNameSuffixesThatAreNotTheCompanyAreCut(String name, String company) {
+		assertThat(EmailFieldExtractor.displayNameCompany(name, "no-reply@hire.lever.co")).isEqualTo(company);
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
+			"Thank you | We have received your application to Software Engineer Intern, Software Systems [Summer 2027]. | Software Engineer Intern, Software Systems [Summer 2027]",
+			"Thank you | Congratulations on completing your application for the&nbsp;Machine Learning Intern&nbsp;role at Contoso. | Machine Learning Intern" })
+	void extractsAddendumTitleLayouts(String subject, String body, String title) {
+		assertThat(extract(subject, body).title()).isEqualTo(title);
+	}
+
+	@Test
+	void receivedYourApplicationToACompanyIsNotATitle() {
+		assertThat(extract("Thank you", "We have received your application to Contoso Labs.").title()).isNull();
+	}
+
+	@Test
+	void workdayInterestInTheTitlePositionGivesTheTitle() {
+		EmailMessage email = new EmailMessage("<t@x>", "contoso@myworkday.com", "donotreplycontoso workday",
+				"Thank you for applying", Instant.EPOCH,
+				"Thank you for your interest in the Software Engineering Intern position. We will review your application.");
+
+		assertThat(extractor.extract(email)).isEqualTo(new EmailExtraction("Contoso", "Software Engineering Intern", 0.95));
+	}
+
+	@Test
+	void interestInTheTitlePositionAloneGivesNoTitleOffWorkday() {
+		assertThat(extract("Thank you", "Thank you for your interest in the Software Engineering Intern position.")
+			.title()).isNull();
+	}
+
+	@Test
+	void interviewInvitationGivesCompanyAndTitle() {
+		EmailExtraction result = extract("Interview Invitation for Summer 2027 Internship Program – Software Engineering Intern",
+				"Hi Sam,\n\nWe enjoyed your application and would like to move you forward for the Summer 2027 Internship "
+						+ "Program – Software Engineering Intern role at Contoso.");
+
+		assertThat(result).isEqualTo(new EmailExtraction("Contoso",
+				"Summer 2027 Internship Program – Software Engineering Intern", 0.95));
+	}
+
+	@Test
+	void phoneInterviewSubjectGivesCompanyAndTitle() {
+		assertThat(extract("Phone Interview with Contoso- AI Solutions Intern", "Hi Sam, are you free Tuesday?"))
+			.isEqualTo(new EmailExtraction("Contoso", "AI Solutions Intern", 0.95));
+	}
+
 	private EmailExtraction extract(String subject, String body) {
 		return extractor
 			.extract(new EmailMessage("<t@x>", "someone@example.com", null, subject, Instant.EPOCH, body));

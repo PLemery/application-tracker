@@ -107,6 +107,12 @@ public class RuleClassifier implements EmailClassifier {
 	 */
 	private static final Pattern INVITE_VERB = compile("\\b(?:invit(?:e|es|ed|ing)|schedul(?:e|es|ed|ing))\\b");
 
+	/**
+	 * Directly before an {@link #INVITE_VERB} or a "progress" {@link #FORWARD}, a determiner makes it a noun ("do not
+	 * share this invite link", "your progress will not be saved"): not a step, so not a rejection signal.
+	 */
+	private static final Pattern NOUN_BEFORE = compile("\\b(?:this|the|your|an?|that|my|their|test)\\s+\\z");
+
 	private static final Pattern NEGATOR = compile("\\b(?:not|no|never|unable|cannot)\\b|n't\\b");
 
 	/** Words that make a bulk email look like a posting or careers newsletter. */
@@ -139,6 +145,7 @@ public class RuleClassifier implements EmailClassifier {
 					phrase("\\b(?:you|your (?:application|candidacy|profile)) (?:(?:have|has|were|was|are) )?not (?:been )?(?:selected|chosen)\\b"),
 					phrase("decided not to proceed"),
 					phrase("\\b(?:selected|chosen|hired|offered the (?:position|role) to) (?:another|a different) (?:candidate|applicant)\\b"),
+					phrase("\\bextended (?:an|the|our) offer to (?:another|a different) (?:candidate|applicant)\\b"),
 					phrase("\\bpursue (?:other )?candidates whose\\b"),
 					// "we have determined that there are other candidates that more closely match our requirements"
 					phrase("\\b(?:other|another) (?:candidates?|applicants?) (?:who|that|whose)(?: [\\w-]+){0,3}? (?:more closely|most closely|better|more) (?:match|matches|fit|fits|align|aligns|meet|meets)\\b"))),
@@ -197,6 +204,10 @@ public class RuleClassifier implements EmailClassifier {
 					"\\A[^\\n]*?(?:\\bone-time (?:password|passcode|code)\\b|\\b(?:verification|security) (?:code|passcode)\\b)",
 					"\\Aapplicant privacy (?:notice|policy|statement)\\b",
 					"\\A[^\\n]*?\\byou(?:'ve| have) started your (?:job )?application\\b"),
+			// An assessment platform's receipt: "Assessment Completed - Confirmation Code Enclosed".
+			new Rule("ignore-receipt", DetectedStatus.IGNORE, 0.95, Guard.NONE,
+					"\\A[^\\n]*?\\bassessment (?:completed?|submitted|received)\\b",
+					"\\A[^\\n]*?\\bconfirmation code\\b"),
 			// AI-interview platforms nudging contributors: "Your interview is still waiting on your dashboard".
 			new Rule("ignore-marketing", DetectedStatus.IGNORE, 0.95, Guard.NONE,
 					"\\b(?:is|are) (?:still )?waiting (?:for you )?on your (?:\\w+ )?dashboard\\b"),
@@ -335,13 +346,18 @@ public class RuleClassifier implements EmailClassifier {
 		Matcher invite = INVITE_VERB.matcher(text);
 		while (invite.find()) {
 			int sentenceStart = sentenceAround(sentenceEnds, text.length(), invite.start(), invite.end())[0];
-			if (NEGATOR.matcher(text.substring(sentenceStart, invite.start())).find()) {
+			String before = text.substring(sentenceStart, invite.start());
+			if (NEGATOR.matcher(before).find() && !NOUN_BEFORE.matcher(before).find()) {
 				return true;
 			}
 		}
 		Matcher m = FORWARD.matcher(text);
 		while (m.find()) {
 			int[] bounds = sentenceAround(sentenceEnds, text.length(), m.start(), m.end());
+			if (m.group().toLowerCase(Locale.ROOT).equals("progress")
+					&& NOUN_BEFORE.matcher(text.substring(bounds[0], m.start())).find()) {
+				continue;
+			}
 			if (NEGATOR.matcher(text.substring(bounds[0], bounds[1])).find()) {
 				return true;
 			}
@@ -389,10 +405,28 @@ public class RuleClassifier implements EmailClassifier {
 		return body.length() > BODY_CHARS ? body.substring(0, BODY_CHARS) : body;
 	}
 
-	/** Curly apostrophes made straight and non-breaking spaces made plain; null becomes {@code ""}. */
+	/**
+	 * Curly apostrophes made straight, non-breaking spaces made plain, and the HTML entities an HTML-to-text
+	 * conversion leaves behind ("&amp;nbsp;", "&amp;amp;") decoded; null becomes {@code ""}.
+	 */
 	static String normalize(String s) {
-		return s == null ? "" : s.replace((char) 0x2019, '\'').replace((char) 0x2018, '\'').replace((char) 0xA0, ' ');
+		if (s == null) {
+			return "";
+		}
+		String decoded = s.indexOf('&') < 0 ? s
+				: HTML_SPACE.matcher(s).replaceAll(" ")
+					.replace("&rsquo;", "'")
+					.replace("&lsquo;", "'")
+					.replace("&#39;", "'")
+					.replace("&apos;", "'")
+					.replace("&quot;", "\"")
+					.replace("&ndash;", "\u2013")
+					.replace("&mdash;", "\u2014")
+					.replace("&amp;", "&");
+		return decoded.replace((char) 0x2019, '\'').replace((char) 0x2018, '\'').replace((char) 0xA0, ' ');
 	}
+
+	private static final Pattern HTML_SPACE = Pattern.compile("&(?:nbsp|#160|#xa0);", Pattern.CASE_INSENSITIVE);
 
 	private static List<Integer> sentenceEnds(String text) {
 		List<Integer> ends = new ArrayList<>();

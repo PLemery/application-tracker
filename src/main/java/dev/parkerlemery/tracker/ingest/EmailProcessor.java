@@ -54,6 +54,12 @@ public class EmailProcessor {
 
 	static final String NOTE_NO_MATCH = "No matching application";
 
+	static final String NOTE_NOT_ABOUT_A_JOB = "Not about a job";
+
+	/** Statuses whose email, for a job not yet tracked, creates its application (rulings M2-R21, M2-R22). */
+	private static final Set<ApplicationStatus> CREATING = EnumSet.of(ApplicationStatus.APPLIED, ApplicationStatus.OA,
+			ApplicationStatus.INTERVIEW);
+
 	static final String NOTE_FAILED = "Couldn't process automatically: ";
 
 	static final String NOTE_IGNORED_SENDER = "Ignored: you asked to ignore this sender";
@@ -203,13 +209,22 @@ public class EmailProcessor {
 			return new Outcome(InboundEmailState.IGNORED, aboutAnApplication(message) ? linked : null, null,
 					NOTE_IGNORED);
 		}
+		// Ruling M2-R23: unreadable mail with no sign of a job (a shared document, a newsletter) is not review work.
+		// Rejection wording still keeps it in review.
+		if (classification.status() == DetectedStatus.UNKNOWN && JobEvidence.score(message, trustedSender) == 0
+				&& !RuleClassifier.hasRejectionSignal(message)) {
+			return new Outcome(InboundEmailState.IGNORED, null, null, NOTE_NOT_ABOUT_A_JOB);
+		}
 		Optional<ApplicationStatus> target = classification.status().toStatus();
 		if (target.isEmpty() || classification.confidence() < THRESHOLD) {
 			return new Outcome(InboundEmailState.PENDING_REVIEW, linked, candidateIds(match), NOTE_UNSURE);
 		}
 		ApplicationStatus to = target.get();
 		return switch (match.kind()) {
-			case MATCHED -> matched(userId, email, match.applicationId(), to, candidates);
+			case MATCHED -> {
+				fillPlaceholderTitle(userId, match.applicationId(), extraction, candidates);
+				yield matched(userId, email, match.applicationId(), to, candidates);
+			}
 			// Row 8.
 			case AMBIGUOUS -> new Outcome(InboundEmailState.PENDING_REVIEW, null, candidateIds(match), NOTE_AMBIGUOUS);
 			case NONE -> unmatched(userId, email, message, to, extraction, trustedSender);
@@ -246,14 +261,38 @@ public class EmailProcessor {
 		return new Outcome(InboundEmailState.AUTO_APPLIED, appId, null, "Moved to " + to.label());
 	}
 
-	/** Rows 9 and 10. A trusted sender adds job evidence; it never changes the confidence threshold. */
+	/**
+	 * Ruling M2-R21: a placeholder application takes the first real title an email gives it, but only when it is
+	 * its company's only application (otherwise the title could belong to another of them).
+	 */
+	private void fillPlaceholderTitle(long userId, long appId, EmailExtraction extraction,
+			List<MatchCandidate> candidates) {
+		if (extraction.title() == null || extraction.confidence() < THRESHOLD) {
+			return;
+		}
+		MatchCandidate app = candidates.stream().filter(c -> c.applicationId() == appId).findFirst().orElseThrow();
+		String key = Names.companyKey(app.companyName());
+		long atCompany = candidates.stream().filter(c -> Names.companyKey(c.companyName()).equals(key)).count();
+		if (EmailMatcher.isPlaceholder(app.title()) && atCompany == 1) {
+			applications.fillPlaceholderTitle(userId, appId, EmailMatcher.PLACEHOLDER_TITLE, extraction.title());
+		}
+	}
+
+	/**
+	 * Rows 9 and 10. A confirmation, assessment or interview for a job not yet tracked creates its application at
+	 * that status (ruling M2-R22): with the extracted title, or, when the email names the company but no role, the
+	 * {@link EmailMatcher#PLACEHOLDER_TITLE} (ruling M2-R21). A rejection or offer never creates one. A trusted sender
+	 * adds job evidence; it never changes the confidence threshold.
+	 */
 	private Outcome unmatched(long userId, InboundEmail email, EmailMessage message, ApplicationStatus to,
 			EmailExtraction extraction, boolean trustedSender) {
 		boolean aboutAJob = JobEvidence.score(message, trustedSender) >= JobEvidence.REQUIRED;
-		if (to == ApplicationStatus.APPLIED && extraction.confidence() >= THRESHOLD && aboutAJob) {
-			CreateApplicationCommand cmd = new CreateApplicationCommand(extraction.company(), extraction.title(), null,
+		String title = extraction.confidence() >= THRESHOLD ? extraction.title()
+				: extraction.company() != null && extraction.title() == null ? EmailMatcher.PLACEHOLDER_TITLE : null;
+		if (CREATING.contains(to) && title != null && aboutAJob) {
+			CreateApplicationCommand cmd = new CreateApplicationCommand(extraction.company(), title, null,
 					null, foundVia(email.getFromAddress()), null, null, null, null, null, null, null,
-					ApplicationStatus.APPLIED, email.getReceivedAt());
+					to, email.getReceivedAt());
 			long appId = applications.createFromEmail(userId, cmd, email.getId()).id();
 			return new Outcome(InboundEmailState.AUTO_APPLIED, appId, null, NOTE_CREATED);
 		}

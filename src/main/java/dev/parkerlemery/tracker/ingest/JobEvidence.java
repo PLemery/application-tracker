@@ -18,12 +18,14 @@ final class JobEvidence {
 	static final int NORMAL = 1;
 
 	private static final List<Pattern> STRONG_PHRASES = compileAll("\\byour candidacy\\b", "\\btalent acquisition\\b",
-			"\\bhiring team\\b", "\\brecruiting team\\b",
-			"\\bapplying for the [^.!?\\n]{1,100}? (?:position|role)\\b",
+			"\\bhiring team\\b", "\\brecruiting team\\b", "\\btalent team\\b", "\\binterview process\\b",
+			// "applying for the Data Analyst position", "applying to the Software Engineer Intern (2027 Summer U.S.)…"
+			// (a dot only inside an abbreviation: never past the end of the sentence)
+			"\\bapplying (?:for|to) (?:the |our )?(?:[^.!?\\n]{1,100}? (?:position|role)\\b|(?:[^.!?\\n]|\\.(?!\\s)){0,100}?\\b(?:intern(?:ship)?|engineer(?:ing)?|developer|analyst|scientist|co-?op)\\b)",
 			"\\bapplication for the [^.!?\\n]{1,100}? (?:position|role)\\b");
 
 	private static final List<Pattern> JOB_WORDS = compileAll("\\bpositions?\\b", "\\broles?\\b", "\\bjobs?\\b",
-			"\\bopenings?\\b", "\\binternships?\\b", "\\bcandidates?\\b",
+			"\\bopenings?\\b", "\\binternships?\\b", "\\binterns?\\b", "\\bcandidates?\\b",
 			"\\b(?:resumes?|résumés?|cvs?)(?![\\p{L}\\p{N}])", "\\brecruiters?\\b", "\\brecruiting\\b", "\\bhiring\\b",
 			"\\binterviews?\\b");
 

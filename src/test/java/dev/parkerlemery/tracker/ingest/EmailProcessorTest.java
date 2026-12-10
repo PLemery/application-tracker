@@ -285,7 +285,13 @@ class EmailProcessorTest {
 	void row10UnknownCompanyGoesToReview() {
 		long u = user();
 		track(u, "Lumora", "Backend Engineer", APPLIED);
-		long email = store(u, "recruiter-schedule-interview.eml");
+		// Ruling M2-R22: an interview invite naming company and title now creates its application (see
+		// interviewInviteForAnUntrackedJobCreatesTheApplicationAtInterview); one naming no company still goes to review.
+		long email = store(u, new EmailMessage("<row10@quillstack.com>", "maya.chen@quillstack.com", "Maya Chen",
+				"Next steps", Instant.parse("2026-12-04T17:45:00Z"),
+				"Hi Parker,\n\nThe team enjoyed reviewing your background, and we'd love to schedule a 45-minute video "
+						+ "interview with our engineering manager about the role. Could you share your availability for next week?",
+				false));
 
 		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
 
@@ -377,22 +383,26 @@ class EmailProcessorTest {
 		assertThat(d.status()).isEqualTo(APPLIED);
 	}
 
-	/** A confirmation naming the company but no job title is never given an invented title: it goes to review. */
+	/**
+	 * Ruling M2-R21 (supersedes the round-1 "goes to review"): a confirmation naming the company but no job title
+	 * creates its application with the fixed placeholder title.
+	 */
 	@Test
-	void confirmationWithCompanyButNoTitleGoesToReview() {
+	void confirmationWithCompanyButNoTitleCreatesAPlaceholderApplication() {
 		long u = user();
 		long email = store(u, new EmailMessage("<no-title@greenhouse-mail.io>", "no-reply@us.greenhouse-mail.io",
 				null, "Thank you for applying to Contoso", Instant.parse("2026-12-02T10:00:00Z"),
 				"Thanks for applying to Contoso. Your application has been received and we will review it soon.",
 				false));
 
-		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
 
 		InboundEmail e = reload(u, email);
-		assertThat(e.getNote()).isEqualTo("No matching application");
+		assertThat(e.getNote()).isEqualTo("Created application");
 		assertThat(e.getExtractedCompany()).isEqualTo("Contoso");
 		assertThat(e.getExtractedTitle()).isNull();
-		assertThat(appCount(u)).isZero();
+		assertThat(appCount(u)).isEqualTo(1);
+		assertThat(applications.get(u, e.getApplicationId()).title()).isEqualTo("Role not stated in email");
 	}
 
 	@Test
@@ -455,13 +465,16 @@ class EmailProcessorTest {
 		assertThat(appCount(u)).isEqualTo(1);
 		assertThat(historySize(other, theirs)).isEqualTo(1);
 
-		// An ambiguous match never offers another user's applications either.
+		// An ambiguous match never offers another user's applications either. (Ruling M2-R22: the interview for an
+		// untracked job now creates the user's own application rather than going to review.)
 		track(other, "Quillstack", "Backend Engineer", APPLIED);
 		track(other, "Quillstack", "Frontend Engineer", APPLIED);
 		long interview = store(u, "recruiter-schedule-interview.eml");
-		assertThat(processor.process(interview)).isEqualTo(InboundEmailState.PENDING_REVIEW);
-		assertThat(reload(u, interview).getNote()).isEqualTo("No matching application");
+		assertThat(processor.process(interview)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+		assertThat(reload(u, interview).getNote()).isEqualTo("Created application");
 		assertThat(reload(u, interview).getCandidateIds()).isNull();
+		assertThat(applications.get(u, reload(u, interview).getApplicationId()).status()).isEqualTo(INTERVIEW);
+		assertThat(appCount(u)).isEqualTo(2);
 	}
 
 	@Test
@@ -605,7 +618,8 @@ class EmailProcessorTest {
 				new java.io.ByteArrayInputStream(eml.getBytes(java.nio.charset.StandardCharsets.UTF_8)), clock.instant());
 		long email = store(u, message);
 
-		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		// Ruling M2-R23: unreadable mail with no job evidence is ignored.
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.IGNORED);
 		assertThat(reload(u, email).getMessageId()).startsWith("<sha256-");
 		// The same message again is deduplicated by the hashed id.
 		assertThat(emails.insertIfAbsent(u, message, clock.instant())).isFalse();
@@ -643,6 +657,124 @@ class EmailProcessorTest {
 
 		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
 		assertThat(status(u, app)).isEqualTo(REJECTED);
+	}
+
+	// Tuning round 2, addendum: rulings M2-R21, M2-R22, M2-R23.
+
+	@Test
+	void companyOnlyConfirmationCreatesAPlaceholderApplicationThenLinksTheNext() {
+		long u = user();
+		long first = store(u, companyOnlyConfirmation("<r21-a@greenhouse-mail.io>"));
+
+		assertThat(processor.process(first)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+		ApplicationDetails d = applications.get(u, reload(u, first).getApplicationId());
+		assertThat(d.companyName()).isEqualTo("Contoso");
+		assertThat(d.title()).isEqualTo("Role not stated in email");
+		assertThat(d.status()).isEqualTo(APPLIED);
+
+		long second = store(u, companyOnlyConfirmation("<r21-b@greenhouse-mail.io>"));
+		assertThat(processor.process(second)).isEqualTo(InboundEmailState.LINKED);
+		assertThat(reload(u, second).getApplicationId()).isEqualTo(d.id());
+		assertThat(appCount(u)).isEqualTo(1);
+	}
+
+	@Test
+	void laterTitledEmailFillsInThePlaceholderTitle() {
+		long u = user();
+		long app = track(u, "Contoso", "Role not stated in email", APPLIED);
+		long email = store(u, new EmailMessage("<r21-fill@greenhouse-mail.io>", "no-reply@us.greenhouse-mail.io",
+				"Contoso Hiring Team", "Interview Invitation", Instant.parse("2026-12-02T10:00:00Z"),
+				"Hi Sam,\n\nThank you for applying to the Data Analyst Intern role at Contoso. We would like to schedule a "
+						+ "video interview with you.",
+				false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+		assertThat(reload(u, email).getApplicationId()).isEqualTo(app);
+		ApplicationDetails d = applications.get(u, app);
+		assertThat(d.title()).isEqualTo("Data Analyst Intern");
+		assertThat(d.status()).isEqualTo(INTERVIEW);
+	}
+
+	@Test
+	void placeholderTitleIsNotFilledWhenTheCompanyHasAnotherApplication() {
+		long u = user();
+		long placeholder = track(u, "Contoso", "Role not stated in email", APPLIED);
+		track(u, "Contoso", "Backend Engineer", APPLIED);
+		long email = store(u, new EmailMessage("<r21-nofill@greenhouse-mail.io>", "no-reply@us.greenhouse-mail.io",
+				"Contoso Hiring Team", "Thank you for applying", Instant.parse("2026-12-02T10:00:00Z"),
+				"Thank you for applying to the Data Analyst Intern role at Contoso.", false));
+
+		processor.process(email);
+
+		assertThat(applications.get(u, placeholder).title()).isEqualTo("Role not stated in email");
+	}
+
+	@Test
+	void interviewInviteForAnUntrackedJobCreatesTheApplicationAtInterview() {
+		long u = user();
+		long email = store(u, new EmailMessage("<r22@contoso.com>", "alex@contoso.com", "Alex Kim",
+				"Interview Invitation for Summer 2027 Internship Program – Software Engineering Intern",
+				Instant.parse("2026-12-02T10:00:00Z"),
+				"Hi Sam,\n\nWe enjoyed your application and would like to move you forward for the Summer 2027 "
+						+ "Internship Program – Software Engineering Intern role at Contoso. Please share your availability.",
+				false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getNote()).isEqualTo("Created application");
+		ApplicationDetails d = applications.get(u, e.getApplicationId());
+		assertThat(d.companyName()).isEqualTo("Contoso");
+		assertThat(d.title()).isEqualTo("Summer 2027 Internship Program – Software Engineering Intern");
+		assertThat(d.status()).isEqualTo(INTERVIEW);
+	}
+
+	@Test
+	void rejectionForAnUntrackedJobStillGoesToReview() {
+		long u = user();
+		long email = store(u, "lever-offer-to-another-candidate.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(reload(u, email).getNote()).isEqualTo("No matching application");
+		assertThat(appCount(u)).isZero();
+	}
+
+	@Test
+	void unknownEmailWithNoJobEvidenceIsIgnored() {
+		long u = user();
+		long email = store(u, new EmailMessage("<r23@google.com>", "drive-shares-dm-noreply@google.com", "Pat (via Google Sheets)",
+				"Spreadsheet shared with you: \"Budget 2027\"", Instant.parse("2026-12-02T10:00:00Z"),
+				"Pat has invited you to edit the following spreadsheet: Budget 2027. Open in Sheets.", false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.IGNORED);
+		InboundEmail e = reload(u, email);
+		assertThat(e.getNote()).isEqualTo("Not about a job");
+		assertThat(e.getApplicationId()).isNull();
+	}
+
+	@Test
+	void unknownEmailWithRejectionWordingIsNeverIgnoredForLackOfJobEvidence() {
+		long u = user();
+		long email = store(u, new EmailMessage("<r23-reject@contoso.example>", "pat@contoso.example", null, "Update",
+				Instant.parse("2026-12-02T10:00:00Z"), "Unfortunately, the team chose someone else.", false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+	}
+
+	@Test
+	void unknownEmailWithJobEvidenceStillGoesToReview() {
+		long u = user();
+		long email = store(u, new EmailMessage("<r23-job@contoso.example>", "pat@contoso.example", null,
+				"Quick question", Instant.parse("2026-12-02T10:00:00Z"),
+				"Hi Sam, I'm a recruiter at Contoso and saw your resume. Do you have a minute?", false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+	}
+
+	private static EmailMessage companyOnlyConfirmation(String messageId) {
+		return new EmailMessage(messageId, "no-reply@us.greenhouse-mail.io", null, "Thank you for applying to Contoso",
+				Instant.parse("2026-12-02T10:00:00Z"),
+				"Thanks for applying to Contoso. Your application has been received and we will review it soon.", false);
 	}
 
 	private long user() {

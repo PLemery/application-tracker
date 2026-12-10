@@ -19,6 +19,12 @@ public class EmailMatcher {
 
 	static final int BODY_CHARS = 2000;
 
+	/**
+	 * The title of an application created from a confirmation that names no role (ruling M2-R21). It matches any
+	 * title at its company, and a later email's real title may replace it.
+	 */
+	public static final String PLACEHOLDER_TITLE = "Role not stated in email";
+
 	/** Company keys shorter than this ("X") are too likely to appear by chance, so free text never names them. */
 	static final int MIN_TEXT_KEY_LENGTH = 3;
 
@@ -85,20 +91,54 @@ public class EmailMatcher {
 		}
 
 		List<MatchCandidate> apps = companies.get(hit);
+		List<MatchCandidate> placeholders = apps.stream().filter(c -> isPlaceholder(c.title())).toList();
 		String title = found.title();
 		if (title != null && !title.isBlank()) {
-			List<MatchCandidate> titled = apps.stream().filter(c -> Names.titlesMatch(c.title(), title)).toList();
+			List<MatchCandidate> titled = apps.stream()
+				.filter(c -> !isPlaceholder(c.title()) && Names.titlesMatch(c.title(), title))
+				.toList();
 			if (titled.size() == 1) {
 				return MatchResult.matched(titled.getFirst().applicationId());
 			}
 			if (titled.size() > 1) {
-				return MatchResult.ambiguous(ids(titled));
+				// Overlapping titles ("Software Engineer Intern", "Software Engineer Summer Intern"): the one whose
+				// title is the email's, or else the only one inside it ("R0003986 Software Engineer Intern").
+				Optional<MatchCandidate> exact = only(titled, c -> Names.titlesEqual(c.title(), title))
+					.or(() -> only(titled, c -> Names.titleWithin(c.title(), title)));
+				return exact.map(c -> MatchResult.matched(c.applicationId()))
+					.orElseGet(() -> MatchResult.ambiguous(ids(titled)));
+			}
+			// An application whose role was never stated matches any role at its company (ruling M2-R21).
+			if (placeholders.size() == 1) {
+				return MatchResult.matched(placeholders.getFirst().applicationId());
 			}
 			// A confirmation for an unknown role at a known company is a new application, not one of these.
 			return status == DetectedStatus.APPLIED ? MatchResult.none() : MatchResult.ambiguous(ids(apps));
 		}
-		return apps.size() == 1 ? MatchResult.matched(apps.getFirst().applicationId())
+		if (apps.size() == 1) {
+			return MatchResult.matched(apps.getFirst().applicationId());
+		}
+		// No title was read: the one application whose title the subject or body names, if exactly one is.
+		List<MatchCandidate> named = apps.stream()
+			.filter(c -> !isPlaceholder(c.title())
+					&& (Names.containsPhrase(email.subject(), c.title()) || Names.containsPhrase(body, c.title())))
+			.toList();
+		List<MatchCandidate> longest = named.stream()
+			.filter(c -> named.stream()
+				.noneMatch(o -> o != c && !Names.titlesEqual(o.title(), c.title()) && Names.titleWithin(c.title(), o.title())))
+			.toList();
+		return longest.size() == 1 ? MatchResult.matched(longest.getFirst().applicationId())
 				: MatchResult.ambiguous(ids(apps));
+	}
+
+	/** Whether an application's title is the {@link #PLACEHOLDER_TITLE}. */
+	static boolean isPlaceholder(String title) {
+		return PLACEHOLDER_TITLE.equalsIgnoreCase(title == null ? null : title.strip());
+	}
+
+	private static Optional<MatchCandidate> only(List<MatchCandidate> apps, Predicate<MatchCandidate> test) {
+		List<MatchCandidate> hits = apps.stream().filter(test).toList();
+		return hits.size() == 1 ? Optional.of(hits.getFirst()) : Optional.empty();
 	}
 
 	private static boolean matchesSender(String senderKey, String companyKey, List<MatchCandidate> apps) {

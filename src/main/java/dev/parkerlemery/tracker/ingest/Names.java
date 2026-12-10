@@ -140,6 +140,19 @@ final class Names {
 		return containsJoined(left, right) || containsJoined(right, left);
 	}
 
+	/** Whether two job titles have the same words (after the same normalization as {@link #titlesMatch}). */
+	static boolean titlesEqual(String a, String b) {
+		List<String> left = titleWords(a);
+		return !left.isEmpty() && String.join("", left).equals(String.join("", titleWords(b)));
+	}
+
+	/** Whether {@code inner}'s words appear inside {@code outer}'s ("Data Analyst" in "R123 Data Analyst"). */
+	static boolean titleWithin(String inner, String outer) {
+		List<String> in = titleWords(inner);
+		List<String> out = titleWords(outer);
+		return !in.isEmpty() && !out.isEmpty() && containsJoined(out, in);
+	}
+
 	/** Whether {@code inner}'s letters appear in {@code outer}'s, starting and ending on {@code outer}'s word breaks. */
 	private static boolean containsJoined(List<String> outer, List<String> inner) {
 		String joinedOuter = String.join("", outer);

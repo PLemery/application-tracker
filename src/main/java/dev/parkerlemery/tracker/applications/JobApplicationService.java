@@ -111,6 +111,21 @@ public class JobApplicationService {
 		return details(application, company.getName(), resumeLabel);
 	}
 
+	/**
+	 * Gives an application the title {@code title} only if its title is still {@code placeholder}. Returns whether
+	 * it changed.
+	 */
+	@Transactional
+	public boolean fillPlaceholderTitle(long userId, long id, String placeholder, String title) {
+		JobApplication application = requireOwned(userId, id);
+		if (title == null || title.isBlank() || !placeholder.equalsIgnoreCase(application.getTitle().strip())) {
+			return false;
+		}
+		application.renameTitle(title.strip(), now());
+		saveAndFlush(application);
+		return true;
+	}
+
 	@Transactional
 	public void delete(long userId, long id) {
 		applications.delete(requireOwned(userId, id));

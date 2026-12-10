@@ -807,6 +807,55 @@ class RuleClassifierTest {
 			.isTrue();
 	}
 
+	// Tuning round 2, addendum.
+
+	@Test
+	void namedAssessmentToCompleteIsOa() {
+		Classification result = classify("Action Required: Complete Your Contoso Assessment",
+				"Hi Sam,\n\nThe next step in the Contoso hiring process is a Rembrandt Personality Assessment. Please "
+						+ "complete the assessment within 3 business days.");
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.OA);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void hackerRankInviteNounsAreNotARejectionSignal() {
+		assertThat(classifier.classify(EmailFixtures.load("hackerrank-invite-noun-wording.eml")))
+			.isEqualTo(new Classification(DetectedStatus.OA, 0.95, "oa-platform"));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "We are not progressing your application.",
+			"We will not be inviting you to the next round.", "We won't invite you to interview." })
+	void stepVerbsStillSignalARejection(String sentence) {
+		assertThat(RuleClassifier.hasRejectionSignal(
+				new EmailMessage("<t@x>", "a@contoso.example", null, "Update", Instant.EPOCH, sentence)))
+			.isTrue();
+	}
+
+	@Test
+	void assessmentReceiptIsIgnored() {
+		Classification result = classifier.classify(new EmailMessage("<t@x>", "noreply@rembrandtadvantage.com", null,
+				"Assessment Completed - Confirmation Code Enclosed", Instant.EPOCH,
+				"Thank you for completing the assessment. Your confirmation code is 48213."));
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.IGNORE);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void offerToAnotherCandidateIsARejectionThatBeatsIgnore() {
+		assertThat(classifier.classify(EmailFixtures.load("lever-offer-to-another-candidate.eml")))
+			.isEqualTo(new Classification(DetectedStatus.REJECTED, 0.95, "reject-strong"));
+	}
+
+	@Test
+	void htmlEntitiesAreDecoded() {
+		assertThat(RuleClassifier.normalize("for the&nbsp;Machine Learning Intern&nbsp;role at A&amp;B"))
+			.isEqualTo("for the Machine Learning Intern role at A&B");
+	}
+
 	private Classification classify(String subject, String body) {
 		return classifier
 			.classify(new EmailMessage("<t@x>", "someone@example.com", null, subject, Instant.EPOCH, body));
