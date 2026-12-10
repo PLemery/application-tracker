@@ -19,7 +19,8 @@ final class Names {
 			"hire.lever.co", "ashbyhq.com", "smartrecruiters.com", "icims.com", "jobvite.com", "workablemail.com",
 			"linkedin.com", "indeed.com", "indeedemail.com", "hackerrank.com", "codesignal.com", "taleo.net",
 			"workable.com", "successfactors.com", "successfactors.eu", "teamtailor.com", "recruitee.com",
-			"applytojob.com", "breezy.hr", "jazzhr.com");
+			"applytojob.com", "breezy.hr", "jazzhr.com", "icims.eu", "adp.com", "ats.rippling.com", "paylocity.com",
+			"paycomonline.com");
 
 	/** Personal mail providers: the domain names no employer. */
 	private static final Set<String> MAIL_PROVIDER_DOMAINS = Set.of("gmail.com", "outlook.com", "yahoo.com",
@@ -87,14 +88,32 @@ final class Names {
 	}
 
 	/**
-	 * The tenant of a Workday sender, title-cased for display ({@code acme.wd5.myworkday.com} → {@code Acme}), or
-	 * empty for any other sender.
+	 * The tenant of a Workday sender, title-cased for display, or empty for any other sender. Workday writes from
+	 * a tenant subdomain ({@code acme.wd5.myworkday.com} → {@code Acme}) or from the tenant's own address on the
+	 * apex domain ({@code acme@myworkday.com} → {@code Acme}); a no-reply address there names no tenant.
 	 */
 	static Optional<String> workdayTenant(String fromAddress) {
-		return domainOf(fromAddress).filter(host -> host.endsWith("." + WORKDAY_DOMAIN))
-			.flatMap(host -> alphanumericKey(host.substring(0, host.indexOf('.'))))
+		Optional<String> host = domainOf(fromAddress);
+		Optional<String> label;
+		if (host.filter(h -> h.endsWith("." + WORKDAY_DOMAIN)).isPresent()) {
+			label = host.map(h -> h.substring(0, h.indexOf('.')));
+		}
+		else if (host.filter(WORKDAY_DOMAIN::equals).isPresent()) {
+			String local = fromAddress.substring(0, fromAddress.lastIndexOf('@')).strip().toLowerCase(Locale.ROOT);
+			int plus = local.indexOf('+');
+			label = Optional.of(plus >= 0 ? local.substring(0, plus) : local)
+				.filter(l -> !NO_REPLY_LOCAL_PART.matcher(l).matches());
+		}
+		else {
+			label = Optional.empty();
+		}
+		return label.flatMap(Names::alphanumericKey)
 			.map(key -> Character.toUpperCase(key.charAt(0)) + key.substring(1));
 	}
+
+	/** Local parts that name a mailbox, not a Workday tenant. */
+	private static final Pattern NO_REPLY_LOCAL_PART = Pattern
+		.compile("(?:do-?not-?reply|no-?reply|notifications?|workday|mailer|admin)[\\w.-]*");
 
 	/** Whether {@code text} contains {@code phrase} as whole words, ignoring case and spacing between words. */
 	static boolean containsPhrase(String text, String phrase) {

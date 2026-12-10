@@ -96,6 +96,126 @@ class EmailFieldExtractorTest {
 		assertThat(extractor.extract(email)).isEqualTo(new EmailExtraction("Acme", "Data Analyst", 0.95));
 	}
 
+	/**
+	 * Real confirmation layouts from the first inbox backfill (tuning pass), anonymized: the same sender, display
+	 * name, subject and wording structure with made-up companies.
+	 */
+	@ParameterizedTest(name = "{0} -> {1} / {2}")
+	@CsvSource(delimiter = '|', value = {
+			"workday-pipe-subject-confirmation.eml | Northwind Robotics | Robotics Software Intern, BS - Summer 2027",
+			"workday-display-name-confirmation.eml | Contoso Labs | Firmware Engineer Intern - Summer 2027",
+			"workday-tenant-only-confirmation.eml | Fabrikam | Summer 2027 Internship – Operations – Data Engineering",
+			"workday-job-application-line.eml | Tailspin Toys | Summer 2027 Intern, Data Platform",
+			"workday-position-listed-below.eml | Woodgrove | Woodgrove Summer Internship Program - Summer 2027 Data Engineering Internship",
+			"workday-applied-for-the-position.eml | Litware Bank | Analytics Intern - Summer 2027",
+			"workday-reviewing-your-application.eml | Adventure Works | Summer 2027 Analytics Internship",
+			"icims-position-of-confirmation.eml | Northwind Traders, Inc | Intern, IT Platforms",
+			"icims-application-success.eml | Contoso Systems | SW Test Intern (Summer 2027- Springfield)",
+			"icims-thank-you-from.eml | Fabrikam | Cloud Technology Software Engineer Intern, Summer 2027",
+			"icims-interest-in-title.eml | Litware | Summer 2027 - Embedded Firmware Intern - Springfield, IL",
+			"paylocity-confirmation.eml | Proseware | Software Engineering Intern",
+			"adp-confirmation.eml | Contoso | Software Tester Co-op/Intern",
+			"rippling-confirmation.eml | fabrikamlabs | Software Engineering Intern, Build Systems",
+			"smartrecruiters-application-to-company.eml | Tailwind WTS | Plant Software Engineer Intern",
+			"jobvite-application-for-title-at-company.eml | Contoso Co., LLC | ML Software Development Intern",
+			"greenhouse-pipe-subject-confirmation.eml | Northwind | Data Engineering Internship, Summer 2027",
+			"ashby-applying-to-the-title-at-company.eml | Contoso | Software Engineer, Intern",
+			"received-interest-in-title-at-company.eml | Fabrikam | Cloud Software Intern (Summer 2027)" })
+	void extractsRealConfirmationLayouts(String file, String company, String title) {
+		EmailExtraction result = extractor.extract(EmailFixtures.load(file));
+
+		assertThat(result.company()).isEqualTo(company);
+		assertThat(result.title()).isEqualTo(title);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "the", "a", "this", "more than one", "position listed below" })
+	void junkWordsAreNeverATitleOrCompany(String junk) {
+		EmailExtraction result = extract("Thank you for applying",
+				"We are glad you applied for the " + junk + " position. Thank you for applying to " + junk + ".");
+
+		assertThat(result.title()).isNull();
+		assertThat(result.company()).isNull();
+	}
+
+	@Test
+	void titleStartingWithAnArticleIsNotATitle() {
+		EmailExtraction result = extract("Applicant Privacy Notice",
+				"This notice applies when applying for a job or position with Contoso.");
+
+		assertThat(result.title()).isNull();
+	}
+
+	@Test
+	void possessiveSignatureGivesTheCompany() {
+		EmailExtraction result = extract("Thank you for applying",
+				"Your application for Data Analyst has been received.\n\nRegards,\nContoso's Talent Team");
+
+		assertThat(result).isEqualTo(new EmailExtraction("Contoso", "Data Analyst", 0.95));
+	}
+
+	@Test
+	void positionListedBelowIsNotATitle() {
+		EmailExtraction result = extract("Thank you for your submission",
+				"Thank you for applying for the position listed below:\n\nA recruiter will review your application.");
+
+		assertThat(result.title()).isNull();
+	}
+
+	@Test
+	void thankYouAfterAConfirmationSubjectIsNotATitle() {
+		EmailExtraction result = extract("Application Received - Thank You!", "We are in receipt of your application.");
+
+		assertThat(result.title()).isNull();
+	}
+
+	@Test
+	void valueHoldingAnEmailAddressIsRejected() {
+		EmailExtraction result = extract("Thank you",
+				"This email was intended for pat@example.com\nContoso Robotics · Remote");
+
+		assertThat(result.title()).isNull();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "Thank you for applying to the Software Engineer Intern (2027 Summer U.S.) position at Contoso!",
+			"Thank you for your interest in Software Engineering Intern, Cloud Platform (Summer 2027 U.S.)",
+			"Thank You for your interest in Summer 2027 - Embedded Intern" })
+	void aJobTitleIsNeverTheCompany(String sentence) {
+		EmailExtraction result = extract("Thank you", sentence);
+
+		assertThat(result.company()).isNotIn("Software Engineer Intern", "Software Engineering Intern", "Summer 2027");
+	}
+
+	@Test
+	void requisitionIdIsCutFromTheTitleButNotTheSeason() {
+		assertThat(extract("Hi", "We received your application for the Data Analyst ( R12345 ) position at Contoso.")
+			.title()).isEqualTo("Data Analyst");
+		assertThat(extract("Hi", "We received your application for the Data Analyst (Summer 2027) position at Contoso.")
+			.title()).isEqualTo("Data Analyst (Summer 2027)");
+	}
+
+	@Test
+	void displayNameGivesTheCompanyOnlyInKnownLayouts() {
+		// A person's name on a Workday sender is not the company: the tenant fills in instead.
+		EmailMessage person = new EmailMessage("<t@x>", "contoso@myworkday.com", "Jordan Example",
+				"Thank you for applying!", Instant.EPOCH, "Your application for Data Analyst has been received.");
+		assertThat(extractor.extract(person).company()).isEqualTo("Contoso");
+		// A plain display name names the company only on an ATS that sends in the employer's name.
+		EmailMessage plain = new EmailMessage("<t@x>", "jordan@contoso-mail.example", "Jordan Example",
+				"Thank you for applying!", Instant.EPOCH, "Your application for Data Analyst has been received.");
+		assertThat(extractor.extract(plain).company()).isNull();
+	}
+
+	@Test
+	void workdayTenantTakesTheBodysCapitalization() {
+		EmailMessage email = new EmailMessage("<t@x>", "wwi@myworkday.com", null, "Thank You For Applying!",
+				Instant.EPOCH, "Your application for Data Analyst has been received. Track it on your WWI candidate profile.");
+
+		assertThat(extractor.extract(email)).isEqualTo(new EmailExtraction("WWI", "Data Analyst", 0.95));
+	}
+
 	private EmailExtraction extract(String subject, String body) {
 		return extractor
 			.extract(new EmailMessage("<t@x>", "someone@example.com", null, subject, Instant.EPOCH, body));

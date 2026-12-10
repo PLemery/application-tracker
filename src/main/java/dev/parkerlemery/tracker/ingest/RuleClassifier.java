@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -37,6 +38,12 @@ public class RuleClassifier implements EmailClassifier {
 
 	private static final Classification BULK_POSTING = new Classification(DetectedStatus.IGNORE, 0.90,
 			"ignore-bulk-posting");
+
+	/** An ATS's marketing sender ("contoso@nurture.icims.com"): talent newsletters, never about an application. */
+	private static final List<String> NURTURE_SENDERS = List.of("nurture.icims.com");
+
+	private static final Classification NURTURE = new Classification(DetectedStatus.IGNORE, 0.92,
+			"ignore-ats-nurture");
 
 	/** A capped status's confidence when the email also contains rejection vocabulary: below {@link #CONFIDENT}. */
 	static final double REJECTION_SIGNAL_CAP = 0.85;
@@ -143,7 +150,11 @@ public class RuleClassifier implements EmailClassifier {
 					"\\boffer letter (?:is|has been) (?:attached|enclosed|sent)\\b", "\\bextend (?:you )?an offer\\b"),
 			new Rule("interview-invite", DetectedStatus.INTERVIEW, 0.92, Guard.INVITATION,
 					"\\b(?:like|love) to (?:schedule|set up)\\b",
-					"\\binvit(?:e|ed|es|ing|ation)\\b[^.!?\\n]{0,30}\\binterview",
+					"\\binvit(?:e|ed|es|ing|ation)\\b[^.!?\\n]{0,30}\\binterview", "\\binterview invitation\\b",
+					// A subject naming a kind of interview: "Technical Interview - Pat", "Re: Phone Interview with
+					// Contoso- Data Analyst", "Confirmed: Contoso Teams interview (Jordan)". Not advice or marketing
+					// ("5 Phone Interview Tips", "How to ace your technical interview").
+					"\\A(?:(?:re|fw|fwd|confirmed|reminder|updated?)\\h*:\\h*)*(?![^\\n]*\\b(?:you|your|tips|how|ace|ready|prepare|prep|guide|questions)\\b)(?:[^\\n]{0,60}?\\h)?(?:technical|phone|video|virtual|teams|zoom|onsite|on-site|final|panel|behavioral)[\\h-]+interview\\b(?=\\h*(?:\\n|\\z|[-–(:|]|with\\b|for\\b))",
 					"\\b(?:share|send|provide|confirm|let (?:me|us) know|what is|what's) (?:me |us )?your availability\\b",
 					"\\bschedule (?:a|an|your) (?:(?:quick|brief|short|initial|first|\\d+[-\\s]?(?:minute|min))\\s+)?(?:(?:phone|video|technical|virtual|intro|introductory)\\s+)?(?:call|chat|interview|phone screen|screen|conversation)\\b"),
 			new Rule("oa-platform", DetectedStatus.OA, 0.95, Guard.INVITATION,
@@ -155,7 +166,25 @@ public class RuleClassifier implements EmailClassifier {
 					"\\bthank(?:s| you) for (?:applying|your application)\\b",
 					"\\bthank(?:s| you) for your interest in (?:the|our|this) [^.!?\\n]{0,80}?\\b(?:position|role|opening|job)\\b",
 					"\\bwe(?:'ve| have)? received your application\\b",
-					"\\byour application (?:was|has been) (?:successfully )?(?:sent|submitted|received)\\b"),
+					"\\byour application (?:was|has been) (?:successfully )?(?:sent|submitted|received)\\b",
+					// Subjects: "Application Received - Thank You!", "Application Success: Data Analyst"
+					"\\Aapplication (?:received|success)\\b", "\\bwe(?:'re| are) (?:currently )?reviewing your application\\b",
+					// iCIMS subject: "Thank You from Contoso - Data Analyst Application"
+					"\\Athank(?:s| you) from [^\\n]{1,100}?\\h[-–]\\h[^\\n]{1,200}?\\happlication\\h*(?:\\n|\\z)",
+					// A subject thanking for interest in a job title, not a company ("Thanks for your interest in
+					// Contoso" opens many rejections): "Thank You for your interest in Data Analyst Intern at Contoso"
+					"\\Athank(?:s| you) (?:for|in) your interest in [^\\n]{0,150}?\\b(?:intern(?:ship)?s?|engineer(?:ing)?|developer|analyst|scientist|co-?op|position|role)\\b"),
+			// Candidate-account admin, privacy notices and an application only started, not submitted (the ATS sends
+			// a separate confirmation when it is).
+			new Rule("ignore-account", DetectedStatus.IGNORE, 0.95, Guard.NONE,
+					"\\bverify your (?:candidate |email )?(?:account|email(?: address)?)\\b",
+					"\\breset your password\\b|\\bpassword reset\\b",
+					"\\bone-time (?:password|passcode|code)\\b|\\b(?:verification|security) (?:code|passcode)\\b|\\bpasscode for account verification\\b",
+					"\\Aapplicant privacy (?:notice|policy|statement)\\b",
+					"\\byou(?:'ve| have) started your (?:job )?application\\b|\\bthanks for starting your application\\b"),
+			// AI-interview platforms nudging contributors: "Your interview is still waiting on your dashboard".
+			new Rule("ignore-marketing", DetectedStatus.IGNORE, 0.95, Guard.NONE,
+					"\\b(?:is|are) (?:still )?waiting (?:for you )?on your (?:\\w+ )?dashboard\\b"),
 			new Rule("ignore-linkedin", DetectedStatus.IGNORE, 0.95, Guard.NONE, "\\byour application was viewed\\b",
 					"\\bjobs you may be interested in\\b", "\\bnew jobs (?:for you|matching)\\b", "\\bjob alerts?\\b"),
 			new Rule("ignore-job-posting", DetectedStatus.IGNORE, 0.92, Guard.NONE,
@@ -224,6 +253,9 @@ public class RuleClassifier implements EmailClassifier {
 				best.merge(rule.status(), new Classification(rule.status(), rule.confidence(), rule.id()),
 						(a, b) -> b.confidence() > a.confidence() ? b : a);
 			}
+		}
+		if (isNurtureSender(email.fromAddress())) {
+			best.merge(DetectedStatus.IGNORE, NURTURE, (a, b) -> b.confidence() > a.confidence() ? b : a);
 		}
 		Classification result = PRECEDENCE.stream()
 			.filter(best::containsKey)
@@ -314,6 +346,14 @@ public class RuleClassifier implements EmailClassifier {
 			}
 		}
 		return new int[] { sentenceStart, sentenceEnd };
+	}
+
+	private static boolean isNurtureSender(String fromAddress) {
+		if (fromAddress == null || fromAddress.indexOf('@') < 0) {
+			return false;
+		}
+		String host = fromAddress.substring(fromAddress.lastIndexOf('@') + 1).strip().toLowerCase(Locale.ROOT);
+		return NURTURE_SENDERS.stream().anyMatch(d -> host.equals(d) || host.endsWith("." + d));
 	}
 
 	/** Whether the rejection safety net capped this classification (it holds rejection vocabulary). */
