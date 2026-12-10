@@ -79,8 +79,9 @@ class EmailProcessorTest {
 	void row2UnsureEmailGoesToReviewAndIsLinked() {
 		long u = user();
 		long app = track(u, "Lumora", "Backend Engineer", APPLIED);
-		// A confirmation whose boilerplate holds rejection vocabulary: APPLIED at 0.85.
-		long email = store(u, "greenhouse-confirmation.eml");
+		// A confirmation holding a real rejection phrase: APPLIED at 0.85. (Ruling M2-R24: greenhouse-confirmation.eml's
+		// conditional boilerplate no longer does; see boilerplateConfirmationIsLinkedNotHeld.)
+		long email = store(u, "confirmation-real-rejection-phrase.eml");
 
 		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
 
@@ -537,7 +538,7 @@ class EmailProcessorTest {
 		long u = user();
 		track(u, "Lumora", "Backend Engineer", APPLIED);
 		// APPLIED capped at 0.85 by the rejection safety net: it still goes to review, not ignored.
-		EmailMessage confirmation = EmailFixtures.load("greenhouse-confirmation.eml");
+		EmailMessage confirmation = EmailFixtures.load("confirmation-real-rejection-phrase.eml");
 		ignore(u, confirmation.fromAddress(), confirmation.fromName());
 		long email = store(u, confirmation);
 
@@ -592,7 +593,7 @@ class EmailProcessorTest {
 	void trustedSenderNeverLowersTheThreshold() {
 		long u = user();
 		track(u, "Lumora", "Backend Engineer", APPLIED);
-		EmailMessage confirmation = EmailFixtures.load("greenhouse-confirmation.eml");
+		EmailMessage confirmation = EmailFixtures.load("confirmation-real-rejection-phrase.eml");
 		senderRules.upsert(u, confirmation.fromAddress(), confirmation.fromName(), SenderRuleAction.TRUST,
 				clock.instant());
 		long email = store(u, confirmation);
@@ -657,6 +658,30 @@ class EmailProcessorTest {
 
 		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
 		assertThat(status(u, app)).isEqualTo(REJECTED);
+	}
+
+	// Ruling M2-R24.
+
+	@Test
+	void boilerplateConfirmationIsLinkedNotHeld() {
+		long u = user();
+		long app = track(u, "Lumora", "Backend Engineer", APPLIED);
+		long email = store(u, "greenhouse-confirmation.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.LINKED);
+		assertThat(reload(u, email).getApplicationId()).isEqualTo(app);
+		assertThat(reload(u, email).getRule()).isEqualTo("applied-confirm");
+	}
+
+	@Test
+	void boilerplateConfirmationForAnUntrackedJobCreatesTheApplication() {
+		long u = user();
+		long email = store(u, "greenhouse-confirmation.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+		ApplicationDetails d = applications.get(u, reload(u, email).getApplicationId());
+		assertThat(d.companyName()).isEqualTo("Lumora");
+		assertThat(d.title()).isEqualTo("Backend Engineer");
 	}
 
 	// Tuning round 2, addendum: rulings M2-R21, M2-R22, M2-R23.

@@ -371,15 +371,61 @@ class RuleClassifierTest {
 			.isEqualTo(new Classification(DetectedStatus.APPLIED, 0.85, "applied-confirm+reject-signal"));
 	}
 
-	/** Confirmations whose boilerplate mentions rejection vocabulary go to review (ruling M2-R13). */
+	/**
+	 * Confirmations holding a real rejection phrase go to review (ruling M2-R13). Ruling M2-R24 narrows it:
+	 * conditional or future-tense boilerplate ("If you are not selected…", "Applicants not selected for an interview
+	 * will not be contacted", "Unfortunately, due to the high volume… unable to respond") is not a rejection signal.
+	 */
 	@ParameterizedTest
-	@ValueSource(strings = { "greenhouse-confirmation.eml", "confirmation-unfortunately-boilerplate.eml",
-			"confirmation-not-selected-boilerplate.eml" })
+	// confirmation-not-selected-boilerplate.eml also says "until the position has been filled", which M2-R24 does
+	// not name, so it stays held.
+	@ValueSource(strings = { "confirmation-real-rejection-phrase.eml", "confirmation-not-selected-boilerplate.eml" })
 	void confirmationWithRejectionVocabularyGoesToReview(String file) {
 		Classification result = classifier.classify(EmailFixtures.load(file));
 
 		assertThat(result)
 			.isEqualTo(new Classification(DetectedStatus.APPLIED, 0.85, "applied-confirm+reject-signal"));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "greenhouse-confirmation.eml", "confirmation-unfortunately-boilerplate.eml" })
+	void confirmationBoilerplateIsNotARejectionSignal(String file) {
+		assertThat(classifier.classify(EmailFixtures.load(file)))
+			.isEqualTo(new Classification(DetectedStatus.APPLIED, 0.95, "applied-confirm"));
+	}
+
+	@Test
+	void notSelectedApplicantsWillNotBeContactedIsBoilerplate() {
+		assertThat(classify("Thank you for applying",
+				"We received your application for the Site Reliability Engineer position. Applicants not selected for an "
+						+ "interview will not be contacted."))
+			.isEqualTo(new Classification(DetectedStatus.APPLIED, 0.95, "applied-confirm"));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"We wanted to let you know we received your application for Software Engineer Intern - 2027 Summer. If you are not selected for this position, keep an eye on our jobs page as we're growing and adding openings.",
+			"Thank you very much for your recent application to the Software Development Co-Op - Summer 2027 position at Contoso, Inc.. We have received your resume. If you are not selected for current employment opportunities, we will keep your resume on file for future consideration.",
+			"We have received your application for the Summer 2027 Intern - IT Software Engineer (2026-3752) position at Contoso Insurance. Candidates not selected for a phone interview will be notified of their status via email.",
+			"We have successfully received your application. Unfortunately, due to the high volume of applications we receive we are unable to provide feedback to everyone who applies, and we appreciate your patience whilst we review.",
+			"We've received your application for the 2027 Business Systems Engineer Intern role. If we're further along in the process with other applicants, or other candidates have experiences better aligned to the role, you may not hear from us right away." })
+	void rulingM2R24BoilerplateConfirmationsAreConfident(String body) {
+		Classification result = classify("Thank you for applying", body);
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.APPLIED);
+		assertThat(result.confidence()).isGreaterThan(0.85);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "Unfortunately, we have decided not to move forward with your application.",
+			"If you are not selected, that's fine. Unfortunately, we have selected other candidates.",
+			"We regret to inform you that you were not selected for this position." })
+	void realRejectionBesideBoilerplateIsStillCaught(String sentence) {
+		Classification result = classify("Thank you for applying",
+				"Thanks for applying to the Data Analyst role. " + sentence);
+
+		assertThat(result.status() == DetectedStatus.REJECTED || result.confidence() <= 0.85).as(result.toString())
+			.isTrue();
 	}
 
 	/** Plain confirmations without rejection vocabulary keep their full confidence. */

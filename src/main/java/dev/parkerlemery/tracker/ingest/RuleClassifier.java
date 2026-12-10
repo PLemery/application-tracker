@@ -320,7 +320,8 @@ public class RuleClassifier implements EmailClassifier {
 	 * Rejection vocabulary anywhere, a progress word negated in its own sentence ("we can't move forward"), or an
 	 * invitation verb with a negation before it in its sentence ("we will not be scheduling an interview").
 	 */
-	private static boolean hasRejectionSignal(String text, List<Integer> sentenceEnds) {
+	private static boolean hasRejectionSignal(String fullText, List<Integer> sentenceEnds) {
+		String text = withoutBoilerplate(fullText, sentenceEnds);
 		if (REJECTION_SIGNAL.matcher(text).find()) {
 			return true;
 		}
@@ -363,6 +364,37 @@ public class RuleClassifier implements EmailClassifier {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Ruling M2-R24: confirmation boilerplate that is conditional or about applicants in general ("If you are not
+	 * selected…", "Candidates not selected for a phone interview will be notified", "Unfortunately, due to the high
+	 * volume… we are unable to provide feedback", "If… other candidates have experiences better aligned…, you may not
+	 * hear from us") is not a rejection signal. Each sentence it fills is blanked (same length, so sentence ends stay
+	 * put); any other sentence still counts.
+	 */
+	private static final Pattern BOILERPLATE = compile(
+			"\\A[\\s\\-*\u2022]*(?:if|should) (?:you are|you're|you) not (?:be )?selected\\b"
+					+ "|\\b(?:candidates|applicants|those) not selected\\b[^.!?]*\\bwill (?:not )?be (?:notified|contacted)\\b"
+					+ "|\\A[\\s\\-*\u2022]*unfortunately,? due to the (?:high|large|overwhelming|significant) (?:volume|number)\\b[^.!?]*\\b(?:unable|not able|cannot|can't|can not)\\b(?: to)? (?:provide|give|offer|respond|reply)\\b"
+					+ "|\\A[\\s\\-*\u2022]*if\\b[^.!?]*\\bother (?:candidates|applicants)\\b[^.!?]*\\byou (?:may|might) not hear (?:back )?from us\\b");
+
+	private static String withoutBoilerplate(String text, List<Integer> sentenceEnds) {
+		StringBuilder out = null;
+		int start = 0;
+		for (int i = 0; i <= sentenceEnds.size(); i++) {
+			int end = i < sentenceEnds.size() ? sentenceEnds.get(i) : text.length();
+			if (end > start && BOILERPLATE.matcher(text.substring(start, end)).find()) {
+				if (out == null) {
+					out = new StringBuilder(text);
+				}
+				for (int j = start; j < end; j++) {
+					out.setCharAt(j, ' ');
+				}
+			}
+			start = end + 1;
+		}
+		return out == null ? text : out.toString();
 	}
 
 	/** Start and end of the sentence holding {@code [start, end)}. */
