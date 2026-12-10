@@ -965,7 +965,43 @@ class RuleClassifierTest {
 	void outreachAndEventsAreNotInterviewsOrAssessments(String subject, String body) {
 		Classification result = classify(subject, body);
 
-		assertThat(result.status()).isNotIn(DetectedStatus.INTERVIEW, DetectedStatus.OA);
+		// Review fix round 2: held for review (below the threshold), not demoted to another status.
+		assertThat(result.status() != DetectedStatus.INTERVIEW && result.status() != DetectedStatus.OA
+				|| result.confidence() < 0.9).as(result.toString()).isTrue();
+	}
+
+	// Tuning round 2, review fix round 2.
+
+	@Test
+	void realInviteMentioningAnEventIsHeldNotLost() {
+		Classification phone = classifier.classify(new EmailMessage("<t@x>", "recruiting@contoso.com", null,
+				"Next steps for the Data Analyst Intern role", Instant.EPOCH,
+				"Hi Sam, thank you for applying to the Data Analyst Intern position. We'd like to schedule a 30-minute "
+						+ "phone interview next week. Please share your availability. P.S. Join our upcoming webinar on life at Contoso."));
+		Classification assessment = classify("Your Contoso assessment",
+				"Hi Sam, thank you for applying. Please complete the HackerRank assessment within 5 days. Tip: our Coding "
+						+ "Workshop recording is linked below.");
+		Classification fair = classify("Interview invitation",
+				"Hi Sam, great meeting you at the career fair! We'd like to invite you to interview for the Data Analyst "
+						+ "Intern role at Contoso. Contoso is hiring - see our open roles.");
+
+		assertThat(phone.status()).isEqualTo(DetectedStatus.INTERVIEW);
+		assertThat(phone.confidence()).isLessThan(0.9);
+		assertThat(assessment.status()).isEqualTo(DetectedStatus.OA);
+		assertThat(assessment.confidence()).isLessThan(0.9);
+		assertThat(fair.status()).isEqualTo(DetectedStatus.INTERVIEW);
+		assertThat(fair.confidence()).isLessThan(0.9);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "We have received your application and assessment.",
+			"Our team will review your resume and assessment responses.",
+			"Your assessment has been received and is being reviewed." })
+	void confirmationMentioningAnAssessmentIsApplied(String sentence) {
+		Classification result = classify("Thank you for applying",
+				"Thank you for applying to the Data Analyst position at Contoso. " + sentence);
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.APPLIED);
 	}
 
 	private Classification classify(String subject, String body) {

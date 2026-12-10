@@ -46,7 +46,10 @@ public class RuleClassifier implements EmailClassifier {
 	private static final List<String> JOB_SITE_SENDERS = List.of("linkedin.com", "indeed.com", "indeedemail.com",
 			"ziprecruiter.com", "glassdoor.com", "joinhandshake.com", "handshake.com", "wayup.com");
 
-	/** Cold outreach, events and prep material: never an interview or assessment for an application. */
+	/** A step's confidence when the email also reads as outreach, an event or prep: below {@link #CONFIDENT}. */
+	static final double OUTREACH_CAP = 0.85;
+
+	/** Cold outreach, events and prep material: an interview or assessment step in such an email is held. */
 	private static final Pattern OUTREACH_OR_EVENT = compile("\\bwould you be interested\\b|\\bworkshops?\\b"
 			+ "|\\bwebinars?\\b|\\bcareer fairs?\\b|\\binterview prep\\b|\\bprep (?:session|call|guide|course)s?\\b"
 			+ "|\\bprep\\b(?=\\h*(?:\\n|\\z|[:|-]))");
@@ -185,10 +188,11 @@ public class RuleClassifier implements EmailClassifier {
 					"\\bonline assessment\\b",
 					// The reader's own assessment: "Next Steps: Contoso Skills Assessment", "Please schedule your
 					// assessments here", "we invite you to a short assessment". Never "how our skills assessments work".
-					"\\byour (?:[\\w-]+ ){0,3}?assessments?\\b", "\\binvit\\w* you to (?:[\\w-]+ ){0,4}?assessments?\\b",
+					"\\binvit\\w* you to (?:[\\w-]+ ){0,4}?assessments?\\b",
 					"\\bnext steps?\\h*:\\h*[^.!?\\n]{0,60}?\\bassessments?\\b",
 					"\\bnext step (?:is|will be) (?:to (?:complete|take) )?(?:an?|your|the) [^.!?\\n]{0,60}?\\bassessments?\\b",
-					"\\b(?:schedule|complete|take|start|begin) (?:the|these|this) (?:[\\w-]+ ){0,2}?assessments?\\b",
+					// Never "your application and assessment" nor "your assessment has been received".
+					"\\b(?:schedule|complete|take|start|begin) (?:your|the|these|this) (?:(?!(?:application|resume|résumé|cv)\\b)[\\w-]+ ){0,2}?assessments?\\b(?! (?:has|have) been (?:received|submitted|completed)\\b)",
 					"\\bcoding (?:challenge|assessment)\\b", "\\btake[-\\s]home\\b"),
 			new Rule("applied-confirm", DetectedStatus.APPLIED, 0.95, Guard.NONE,
 					"\\bthank(?:s| you) for (?:applying|your application)\\b",
@@ -297,12 +301,6 @@ public class RuleClassifier implements EmailClassifier {
 			// A job site's "Take a skills assessment to stand out" is marketing, never an employer's assessment.
 			best.remove(DetectedStatus.OA);
 		}
-		if (OUTREACH_OR_EVENT.matcher(text).find()) {
-			// Cold outreach ("Would you be interested in interviewing?"), events and prep material are not a step in
-			// an application.
-			best.remove(DetectedStatus.INTERVIEW);
-			best.remove(DetectedStatus.OA);
-		}
 		if (isNurtureSender(email.fromAddress())) {
 			// A talent-community newsletter thanks for "applying" to the community, never to a job.
 			best.remove(DetectedStatus.APPLIED);
@@ -320,6 +318,13 @@ public class RuleClassifier implements EmailClassifier {
 		boolean confidentIgnore = result.status() == DetectedStatus.IGNORE && result.confidence() >= CONFIDENT;
 		if (email.bulk() && !anyStatus && !confidentIgnore && BULK_WORDS.matcher(text).find()) {
 			result = BULK_POSTING;
+		}
+		// Cold outreach ("Would you be interested in interviewing?"), events and prep material read like a step but may
+		// not be one: the step is kept, held below the threshold so the email goes to review rather than acting (or
+		// letting a weaker status such as APPLIED or IGNORE win).
+		if ((result.status() == DetectedStatus.INTERVIEW || result.status() == DetectedStatus.OA)
+				&& result.confidence() > OUTREACH_CAP && OUTREACH_OR_EVENT.matcher(text).find()) {
+			result = new Classification(result.status(), OUTREACH_CAP, result.rule() + "+outreach");
 		}
 		// The safety net: never let a rejection the rules missed pass as a confident confirmation or be dismissed as
 		// a posting. It only lowers confidence and never changes the status.
