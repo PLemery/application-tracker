@@ -902,6 +902,72 @@ class RuleClassifierTest {
 			.isEqualTo("for the Machine Learning Intern role at A&B");
 	}
 
+	// Tuning round 2, review fix round.
+
+	@ParameterizedTest
+	@ValueSource(strings = { "we are unable to offer you an interview at this time.",
+			"we are unable to offer you a position.", "we cannot offer you a role on the team.",
+			"we are unable to provide you with an interview opportunity.",
+			"we are unable to give your application further consideration." })
+	void highVolumeCarveOutCoversOnlyFeedbackAndReplies(String clause) {
+		Classification result = classify("Thank you for applying",
+				"Thank you for applying to the Data Analyst Intern position. Unfortunately, due to the high volume of "
+						+ "applications, " + clause);
+
+		assertThat(result.status() == DetectedStatus.REJECTED || result.confidence() <= 0.85).as(result.toString())
+			.isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"Thank you for applying. If you are not selected you will hear from us — at this time we have decided to pursue other candidates.",
+			"Thank you for applying. If you are not selected you will hear from us; at this time we have chosen other applicants.",
+			"Thank you for applying. Should you not be selected, we will keep your resume on file, and regrettably you have not been chosen this time.",
+			"Thank you for applying. Applicants not selected will be notified, and we regret to tell you the role is closed.",
+			"Thank you for applying. If you are not selected, we will keep your resume on file.Unfortunately we have filled the role." })
+	void rejectionClauseAfterBoilerplateIsStillASignal(String body) {
+		Classification result = classify("Thank you for applying", body);
+
+		assertThat(result.status() == DetectedStatus.REJECTED || result.confidence() <= 0.85).as(result.toString())
+			.isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"Thank you for applying to the Data Analyst position. After review, we won't be extending an invite to interview.",
+			"Thank you for applying to the Data Analyst position. We will not be sending an invite for the next round." })
+	void articleBeforeInviteIsStillAStep(String body) {
+		assertThat(classify("Thank you for applying", body).confidence()).isLessThanOrEqualTo(0.85);
+	}
+
+	@Test
+	void assessmentMarketingIsNotOa() {
+		Classification linkedIn = classifier.classify(new EmailMessage("<t@x>", "messages-noreply@linkedin.com",
+				"LinkedIn", "Take a skills assessment to stand out to recruiters", Instant.EPOCH,
+				"Show what you know. Complete the Python skills assessment to stand out. Jobs at Contoso are hiring."));
+		Classification indeed = classifier.classify(new EmailMessage("<t@x>", "alert@indeed.com", "Indeed",
+				"Complete your skills assessment", Instant.EPOCH,
+				"Complete your skills assessment today. Employers like Contoso value skills."));
+		Classification careers = classifier.classify(new EmailMessage("<t@x>", "careers@contoso.com", "Contoso Careers",
+				"Inside Contoso hiring", Instant.EPOCH,
+				"Learn how our skills assessments work and how we interview interns."));
+
+		assertThat(linkedIn.status()).isNotEqualTo(DetectedStatus.OA);
+		assertThat(indeed.status()).isNotEqualTo(DetectedStatus.OA);
+		assertThat(careers.status()).isNotEqualTo(DetectedStatus.OA);
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
+			"Interested in a Data Engineer role at Contoso? | We'd love to schedule a call about the Data Engineer Intern position at Contoso. Would you be interested in interviewing?",
+			"Contoso Virtual Career Fair: Interview tips | Hi Sam, We would like to invite you to our interview workshop for interns next week.",
+			"Technical Interview with Contoso - Software Engineer Intern prep | Practice with an online assessment before the day." })
+	void outreachAndEventsAreNotInterviewsOrAssessments(String subject, String body) {
+		Classification result = classify(subject, body);
+
+		assertThat(result.status()).isNotIn(DetectedStatus.INTERVIEW, DetectedStatus.OA);
+	}
+
 	private Classification classify(String subject, String body) {
 		return classifier
 			.classify(new EmailMessage("<t@x>", "someone@example.com", null, subject, Instant.EPOCH, body));

@@ -94,8 +94,12 @@ public class EmailMatcher {
 		List<MatchCandidate> placeholders = apps.stream().filter(c -> isPlaceholder(c.title())).toList();
 		String title = found.title();
 		if (title != null && !title.isBlank()) {
+			// Among several applications, one whose title is only part of the email's ("Software Engineer Intern" in
+			// "Software Engineer Intern - Mobile") is another job, unless the rest is a req id, season or location.
 			List<MatchCandidate> titled = apps.stream()
 				.filter(c -> !isPlaceholder(c.title()) && Names.titlesMatch(c.title(), title))
+				.filter(c -> apps.size() == 1 || !isStrictlyInside(c.title(), title)
+						|| Names.titleWithin(c.title(), title))
 				.toList();
 			if (titled.size() == 1) {
 				return MatchResult.matched(titled.getFirst().applicationId());
@@ -118,10 +122,12 @@ public class EmailMatcher {
 		if (apps.size() == 1) {
 			return MatchResult.matched(apps.getFirst().applicationId());
 		}
-		// No title was read: the one application whose title the subject or body names, if exactly one is.
+		// No title was read: the one application whose title the subject or body names as a job ("the Data Analyst
+		// role", "your application for R123 Data Analyst"), if exactly one is. Single words ("our Analyst openings")
+		// are too likely to be incidental.
 		List<MatchCandidate> named = apps.stream()
-			.filter(c -> !isPlaceholder(c.title())
-					&& (Names.containsPhrase(email.subject(), c.title()) || Names.containsPhrase(body, c.title())))
+			.filter(c -> !isPlaceholder(c.title()) && c.title() != null && c.title().strip().split("\\s+").length >= 2
+					&& (namedAsJob(email.subject(), c.title()) || namedAsJob(body, c.title())))
 			.toList();
 		List<MatchCandidate> longest = named.stream()
 			.filter(c -> named.stream()
@@ -129,6 +135,26 @@ public class EmailMatcher {
 			.toList();
 		return longest.size() == 1 ? MatchResult.matched(longest.getFirst().applicationId())
 				: MatchResult.ambiguous(ids(apps));
+	}
+
+	/** Whether {@code text} names {@code title} in a job context. */
+	private static boolean namedAsJob(String text, String title) {
+		if (text == null) {
+			return false;
+		}
+		String words = java.util.Arrays.stream(title.strip().split("\\s+"))
+			.map(java.util.regex.Pattern::quote)
+			.collect(java.util.stream.Collectors.joining("\\s+"));
+		String reqId = "(?:[A-Za-z]{0,3}-?\\d{3,}\\s+)?";
+		return java.util.regex.Pattern.compile("(?:\\b(?:the|for|to|as)\\s+" + reqId + words
+				+ "\\s+(?:role|position|internship|opening|job)\\b|\\bapplication\\s+(?:for|to)\\s+(?:the\\s+)?" + reqId
+				+ words + "(?![\\p{Alnum}]))", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(text).find();
+	}
+
+	/** Whether the application's title sits strictly inside the email's (the email's has more words). */
+	private static boolean isStrictlyInside(String appTitle, String emailTitle) {
+		return Names.titlesMatch(appTitle, emailTitle) && !Names.titlesEqual(appTitle, emailTitle)
+				&& !Names.titleWithin(emailTitle, appTitle) && Names.titleWordCount(emailTitle) > Names.titleWordCount(appTitle);
 	}
 
 	/** Whether an application's title is the {@link #PLACEHOLDER_TITLE}. */

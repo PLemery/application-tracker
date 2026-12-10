@@ -211,8 +211,9 @@ public class EmailProcessor {
 		}
 		// Ruling M2-R23: unreadable mail with no sign of a job (a shared document, a newsletter) is not review work.
 		// Rejection wording still keeps it in review.
-		if (classification.status() == DetectedStatus.UNKNOWN && JobEvidence.score(message, trustedSender) == 0
-				&& !RuleClassifier.hasRejectionSignal(message)) {
+		// Never for mail from an employer we track (matched or ambiguous): "Can you do Thursday at 2?" is review work.
+		if (classification.status() == DetectedStatus.UNKNOWN && match.kind() == MatchResult.Kind.NONE
+				&& JobEvidence.score(message, trustedSender) == 0 && !RuleClassifier.hasRejectionSignal(message)) {
 			return new Outcome(InboundEmailState.IGNORED, null, null, NOTE_NOT_ABOUT_A_JOB);
 		}
 		Optional<ApplicationStatus> target = classification.status().toStatus();
@@ -222,8 +223,12 @@ public class EmailProcessor {
 		ApplicationStatus to = target.get();
 		return switch (match.kind()) {
 			case MATCHED -> {
-				fillPlaceholderTitle(userId, match.applicationId(), extraction, candidates);
-				yield matched(userId, email, match.applicationId(), to, candidates);
+				Outcome outcome = matched(userId, email, match.applicationId(), to, candidates);
+				// Only an email that was acted on names the role; one held for review might be about another.
+				if (outcome.state() == InboundEmailState.LINKED || outcome.state() == InboundEmailState.AUTO_APPLIED) {
+					fillPlaceholderTitle(userId, match.applicationId(), extraction, candidates);
+				}
+				yield outcome;
 			}
 			// Row 8.
 			case AMBIGUOUS -> new Outcome(InboundEmailState.PENDING_REVIEW, null, candidateIds(match), NOTE_AMBIGUOUS);
@@ -280,15 +285,17 @@ public class EmailProcessor {
 
 	/**
 	 * Rows 9 and 10. A confirmation, assessment or interview for a job not yet tracked creates its application at
-	 * that status (ruling M2-R22): with the extracted title, or, when the email names the company but no role, the
-	 * {@link EmailMatcher#PLACEHOLDER_TITLE} (ruling M2-R21). A rejection or offer never creates one. A trusted sender
+	 * that status with the extracted title (ruling M2-R22, amended: an assessment or interview needs a real title). A
+	 * confirmation naming the company but no role gets the {@link EmailMatcher#PLACEHOLDER_TITLE} (ruling M2-R21). A rejection or offer never creates one. A trusted sender
 	 * adds job evidence; it never changes the confidence threshold.
 	 */
 	private Outcome unmatched(long userId, InboundEmail email, EmailMessage message, ApplicationStatus to,
 			EmailExtraction extraction, boolean trustedSender) {
 		boolean aboutAJob = JobEvidence.score(message, trustedSender) >= JobEvidence.REQUIRED;
+		// The placeholder only for a confirmation: an assessment or interview needs a real title (M2-R22 as amended).
 		String title = extraction.confidence() >= THRESHOLD ? extraction.title()
-				: extraction.company() != null && extraction.title() == null ? EmailMatcher.PLACEHOLDER_TITLE : null;
+				: to == ApplicationStatus.APPLIED && extraction.company() != null && extraction.title() == null
+						? EmailMatcher.PLACEHOLDER_TITLE : null;
 		if (CREATING.contains(to) && title != null && aboutAJob) {
 			CreateApplicationCommand cmd = new CreateApplicationCommand(extraction.company(), title, null,
 					null, foundVia(email.getFromAddress()), null, null, null, null, null, null, null,

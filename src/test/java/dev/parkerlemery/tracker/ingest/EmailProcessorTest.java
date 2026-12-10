@@ -802,6 +802,94 @@ class EmailProcessorTest {
 				"Thanks for applying to Contoso. Your application has been received and we will review it soon.", false);
 	}
 
+	// Tuning round 2, review fix round.
+
+	@Test
+	void unreadableMailFromATrackedEmployerIsNeverIgnored() {
+		for (String body : List.of("Hi Sam, thanks for chatting. We decided to go another way, but best of luck.",
+				"Sadly we won't be extending an offer.", "We'd like to bring you onsite next week.",
+				"Congratulations! Attached are the compensation details and start date.", "Can you do Thursday at 2?")) {
+			long u = user();
+			long app = track(u, "Contoso", "Data Analyst", APPLIED);
+			long email = store(u, new EmailMessage("<" + java.util.UUID.randomUUID() + "@contoso.com>",
+					"jordan@contoso.com", "Jordan Lee", "Hi", Instant.parse("2026-12-02T10:00:00Z"), body, false));
+
+			assertThat(processor.process(email)).as(body).isEqualTo(InboundEmailState.PENDING_REVIEW);
+			assertThat(reload(u, email).getApplicationId()).as(body).isEqualTo(app);
+		}
+	}
+
+	@Test
+	void outreachEventsAndPrepNeverCreateAnApplication() {
+		List<EmailMessage> mails = List.of(
+				new EmailMessage("<r6-a@contoso.com>", "talent@contoso.com", "Contoso Talent",
+						"Interested in a Data Engineer role at Contoso?", Instant.parse("2026-12-02T10:00:00Z"),
+						"Hi Sam, We'd love to schedule a call about the Data Engineer Intern position at Contoso. Would you "
+								+ "be interested in interviewing?",
+						false),
+				new EmailMessage("<r6-b@contoso.com>", "careers@contoso.com", "Contoso Careers",
+						"Contoso Virtual Career Fair: Interview tips", Instant.parse("2026-12-02T10:00:00Z"),
+						"Hi Sam, We would like to invite you to our interview workshop for interns at Contoso next week.",
+						false),
+				new EmailMessage("<r6-c@contoso.com>", "careers@contoso.com", "Contoso Careers",
+						"Technical Interview with Contoso - Software Engineer Intern prep",
+						Instant.parse("2026-12-02T10:00:00Z"),
+						"Practice for the Software Engineer Intern role with an online assessment before the day.", false));
+		for (EmailMessage mail : mails) {
+			long u = user();
+			processor.process(store(u, mail));
+
+			assertThat(appCount(u)).as(mail.subject()).isZero();
+		}
+	}
+
+	@Test
+	void interviewNamingOnlyTheCompanyDoesNotCreateAPlaceholder() {
+		long u = user();
+		long email = store(u, new EmailMessage("<r22-amended@contoso.com>", "alex@contoso.com", "Alex Kim",
+				"Interview invitation", Instant.parse("2026-12-02T10:00:00Z"),
+				"Hi Sam, thank you for applying to Contoso. We would like to schedule a video interview about the role.",
+				false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(appCount(u)).isZero();
+	}
+
+	@Test
+	void talentCommunityAndVolunteerApplicationsNeverCreate() {
+		List<EmailMessage> mails = List.of(
+				new EmailMessage("<r8-a@icims.com>", "noreply@icims.com", "Contoso Talent Community",
+						"Thank you for your application", Instant.parse("2026-12-02T10:00:00Z"),
+						"Thank you for your application to Contoso Talent Community. Our recruiting team will reach out "
+								+ "about relevant positions.",
+						false),
+				new EmailMessage("<r8-b@contoso.com>", "noreply@contoso.com", null,
+						"Contoso Volunteer Application Received", Instant.parse("2026-12-02T10:00:00Z"),
+						"Thank you for your application. Our hiring team will review your application.", false));
+		for (EmailMessage mail : mails) {
+			long u = user();
+			processor.process(store(u, mail));
+
+			assertThat(appCount(u)).as(mail.subject()).isZero();
+		}
+	}
+
+	@Test
+	void placeholderTitleIsNotFilledByAnEmailThatGoesToReview() {
+		long u = user();
+		long app = track(u, "Contoso", "Role not stated in email", APPLIED);
+		statuses.changeStatus(u, app, OA, Instant.parse("2026-12-05T08:00:00Z"), null);
+		// Sent before the move to OA: an old interview email goes to review.
+		long email = store(u, new EmailMessage("<r10@greenhouse-mail.io>", "no-reply@us.greenhouse-mail.io",
+				"Contoso Hiring Team", "Interview Invitation", Instant.parse("2026-12-02T10:00:00Z"),
+				"Hi Sam,\n\nThank you for applying to the Data Analyst Intern role at Contoso. We would like to schedule a "
+						+ "video interview with you.",
+				false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(applications.get(u, app).title()).isEqualTo("Role not stated in email");
+	}
+
 	private long user() {
 		return testUsers.create().id();
 	}

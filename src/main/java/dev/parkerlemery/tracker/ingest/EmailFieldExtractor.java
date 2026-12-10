@@ -56,7 +56,7 @@ public class EmailFieldExtractor {
 			Template.subject("\\Athank(?:s|\\h+you)\\h+from\\h+(?<company>[^\\n]{1,100}?)\\h+[-–]\\h+(?<title>[^\\n]{1,200}?)\\h+application\\h*$",
 					true),
 			// Recruiter subject: "Phone Interview with Contoso- AI Solutions Intern"
-			Template.subject("\\A(?:(?:re|fwd?|confirmed|reminder)\\h*:\\h*)*(?:(?:phone|video|technical|virtual|onsite|on-site|final|teams|zoom)\\h+)?interview\\h+with\\h+(?<company>[^\\n\\-–|]{1,100}?)\\h*[-–|]\\h*(?<title>[^\\n]{1,200}?)\\h*$",
+			Template.subject("\\A(?![^\\n]*\\b(?:prep|tips|workshop|webinar|practice|mock)\\b)(?:(?:re|fwd?|confirmed|reminder)\\h*:\\h*)*(?:(?:phone|video|technical|virtual|onsite|on-site|final|teams|zoom)\\h+)?interview\\h+with\\h+(?<company>[^\\n\\-–|]{1,100}?)\\h*[-–|]\\h*(?<title>[^\\n]{1,200}?)\\h*$",
 					true),
 			// Subject: "Contoso Application Received"; never a rental, loan or school application
 			Template.subject("\\A(?!(?:rental|lease|housing|loan|credit|admissions?|student|your|job)\\b)(?<company>[^\\n|:]{1,100}?)\\h+application\\h+(?:received|confirmation|submitted)\\h*[!.]?\\h*$",
@@ -238,6 +238,11 @@ public class EmailFieldExtractor {
 	private static final Pattern COMPANY_NOISE_TAIL = Pattern.compile("\\s*\\([^()]*\\)\\s*$|\\s+job\\s+ads?\\s*$",
 			Pattern.CASE_INSENSITIVE);
 
+	/** A community, network, volunteer or scholarship program, not an employer: "Contoso Talent Community". */
+	private static final Pattern NOT_AN_EMPLOYER_TAIL = Pattern.compile(
+			"\\b(?:talent\\s+community|talent\\s+network|network|volunteers?|scholarships?|programs?)$",
+			Pattern.CASE_INSENSITIVE);
+
 	/** Workday: "Thank you for your interest in the Software Engineering Intern position." (no company named). */
 	private static final Pattern WORKDAY_INTEREST_TITLE = compile(
 			"\\binterest in the (?<title>[^\\n.!?:]{1,200}?) (?:position|role)\\b");
@@ -368,6 +373,9 @@ public class EmailFieldExtractor {
 		}
 		else {
 			value = COMPANY_NOISE_TAIL.matcher(value).replaceFirst("");
+			if (NOT_AN_EMPLOYER_TAIL.matcher(value).find()) {
+				return null;
+			}
 		}
 		String trimmed = TRAILING_PUNCTUATION.matcher(value).replaceFirst("");
 		// Keep a closing parenthesis that closes one in the value: "Data Analyst (Summer 2027)".

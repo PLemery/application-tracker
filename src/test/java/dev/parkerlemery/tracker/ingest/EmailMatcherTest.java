@@ -298,6 +298,33 @@ class EmailMatcherTest {
 		assertThat(unclear.kind()).isEqualTo(MatchResult.Kind.AMBIGUOUS);
 	}
 
+	// Tuning round 2, review fix round.
+
+	@Test
+	void incidentalWordIsNeverTheNamedTitle() {
+		var analyst = matcher.match(email("no-reply@greenhouse.io", "Contoso Hiring Team", "Update",
+				"Unfortunately we will not be moving forward with your candidacy. You may want to look at our Analyst openings."),
+				EmailExtraction.NONE, DetectedStatus.REJECTED,
+				List.of(app(1, "Contoso", null, "Analyst"), app(2, "Contoso", null, "Software Engineer")));
+		var intern = matcher.match(email("no-reply@greenhouse.io", "Contoso Hiring Team", "Update",
+				"Unfortunately we will not be moving forward with your candidacy. Our Intern program is very competitive."),
+				EmailExtraction.NONE, DetectedStatus.REJECTED,
+				List.of(app(1, "Contoso", null, "Intern"), app(2, "Contoso", null, "Data Analyst Intern")));
+
+		assertThat(analyst.kind()).isEqualTo(MatchResult.Kind.AMBIGUOUS);
+		assertThat(intern.kind()).isEqualTo(MatchResult.Kind.AMBIGUOUS);
+	}
+
+	@Test
+	void longerTitleWithAnotherSpecialtyIsNotTheShorterOne() {
+		var result = matcher.match(email("no-reply@greenhouse.io", "Contoso Hiring Team", "Thanks", ""),
+				new EmailExtraction("Contoso", "Software Engineer Intern - Mobile", 0.95), DetectedStatus.APPLIED,
+				List.of(app(1, "Contoso", null, "Software Engineer Intern"),
+						app(2, "Contoso", null, "Software Engineer Intern - Data")));
+
+		assertThat(result).isNotEqualTo(MatchResult.matched(1));
+	}
+
 	private static EmailMessage email(String from, String fromName, String subject, String body) {
 		return new EmailMessage("<id@test>", from, fromName, subject, Instant.parse("2026-12-06T12:00:00Z"), body);
 	}

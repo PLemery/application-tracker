@@ -140,18 +140,38 @@ final class Names {
 		return containsJoined(left, right) || containsJoined(right, left);
 	}
 
+	/** The number of normalized words in a title. */
+	static int titleWordCount(String title) {
+		return titleWords(title).size();
+	}
+
 	/** Whether two job titles have the same words (after the same normalization as {@link #titlesMatch}). */
 	static boolean titlesEqual(String a, String b) {
 		List<String> left = titleWords(a);
 		return !left.isEmpty() && String.join("", left).equals(String.join("", titleWords(b)));
 	}
 
-	/** Whether {@code inner}'s words appear inside {@code outer}'s ("Data Analyst" in "R123 Data Analyst"). */
+	/**
+	 * Whether {@code outer} is {@code inner} plus only a requisition id, season, year, location or parenthetical
+	 * ("R0003986 Data Analyst (Summer 2027) - Austin, TX" is "Data Analyst"; "Data Analyst - Mobile" is not).
+	 */
 	static boolean titleWithin(String inner, String outer) {
-		List<String> in = titleWords(inner);
-		List<String> out = titleWords(outer);
-		return !in.isEmpty() && !out.isEmpty() && containsJoined(out, in);
+		if (inner == null || outer == null) {
+			return false;
+		}
+		String core = outer;
+		for (Pattern noise : TITLE_NOISE) {
+			core = noise.matcher(core).replaceAll(" ");
+		}
+		return titlesEqual(inner, core);
 	}
+
+	/** The parts of a title {@link #titleWithin} ignores, removed in this order. */
+	private static final List<Pattern> TITLE_NOISE = List.of(Pattern.compile("\\([^()]*\\)|\\[[^\\[\\]]*\\]"),
+			Pattern.compile("\\s*[-\u2013,|]\\s*(?:remote|hybrid|on-?site|\\p{Lu}[\\w.]*(?:\\s+\\p{Lu}[\\w.]*)*,\\s*\\p{Lu}{2})\\s*$",
+					Pattern.CASE_INSENSITIVE),
+			Pattern.compile("\\b[A-Za-z]{0,3}-?\\d{3,}[\\d-]*\\b"),
+			Pattern.compile("\\b(?:summer|fall|spring|winter|autumn)\\b|\\b20\\d\\d\\b", Pattern.CASE_INSENSITIVE));
 
 	/** Whether {@code inner}'s letters appear in {@code outer}'s, starting and ending on {@code outer}'s word breaks. */
 	private static boolean containsJoined(List<String> outer, List<String> inner) {
