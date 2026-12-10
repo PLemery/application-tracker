@@ -42,6 +42,18 @@ public class RuleClassifier implements EmailClassifier {
 	/** An ATS's marketing sender ("contoso@nurture.icims.com"): talent newsletters, never about an application. */
 	private static final List<String> NURTURE_SENDERS = List.of("nurture.icims.com");
 
+	/** Job boards and career networks: their assessment mail is marketing, never an employer's assessment. */
+	private static final List<String> JOB_SITE_SENDERS = List.of("linkedin.com", "indeed.com", "indeedemail.com",
+			"ziprecruiter.com", "glassdoor.com", "joinhandshake.com", "handshake.com", "wayup.com");
+
+	/** A step's confidence when the email also reads as outreach, an event or prep: below {@link #CONFIDENT}. */
+	static final double OUTREACH_CAP = 0.85;
+
+	/** Cold outreach, events and prep material: an interview or assessment step in such an email is held. */
+	private static final Pattern OUTREACH_OR_EVENT = compile("\\bwould you be interested\\b|\\bworkshops?\\b"
+			+ "|\\bwebinars?\\b|\\bcareer fairs?\\b|\\binterview prep\\b|\\bprep (?:session|call|guide|course)s?\\b"
+			+ "|\\bprep\\b(?=\\h*(?:\\n|\\z|[:|-]))");
+
 	private static final Classification NURTURE = new Classification(DetectedStatus.IGNORE, 0.92,
 			"ignore-ats-nurture");
 
@@ -107,6 +119,13 @@ public class RuleClassifier implements EmailClassifier {
 	 */
 	private static final Pattern INVITE_VERB = compile("\\b(?:invit(?:e|es|ed|ing)|schedul(?:e|es|ed|ing))\\b");
 
+	/**
+	 * Directly before an {@link #INVITE_VERB} or a "progress" {@link #FORWARD}, a determiner makes it a noun ("do not
+	 * share this invite link", "your progress will not be saved"): not a step, so not a rejection signal. Never
+	 * "a/an/the": "we won't be extending an invite to interview" is a rejection.
+	 */
+	private static final Pattern NOUN_BEFORE = compile("\\b(?:this|your|that|my|their|test)\\s+\\z");
+
 	private static final Pattern NEGATOR = compile("\\b(?:not|no|never|unable|cannot)\\b|n't\\b");
 
 	/** Words that make a bulk email look like a posting or careers newsletter. */
@@ -139,7 +158,10 @@ public class RuleClassifier implements EmailClassifier {
 					phrase("\\b(?:you|your (?:application|candidacy|profile)) (?:(?:have|has|were|was|are) )?not (?:been )?(?:selected|chosen)\\b"),
 					phrase("decided not to proceed"),
 					phrase("\\b(?:selected|chosen|hired|offered the (?:position|role) to) (?:another|a different) (?:candidate|applicant)\\b"),
-					phrase("\\bpursue (?:other )?candidates whose\\b"))),
+					phrase("\\bextended (?:an|the|our) offer to (?:another|a different) (?:candidate|applicant)\\b"),
+					phrase("\\bpursue (?:other )?candidates whose\\b"),
+					// "we have determined that there are other candidates that more closely match our requirements"
+					phrase("\\b(?:other|another) (?:candidates?|applicants?) (?:who|that|whose)(?: [\\w-]+){0,3}? (?:more closely|most closely|better|more) (?:match|matches|fit|fits|align|aligns|meet|meets)\\b"))),
 			new Rule("reject-weak", DetectedStatus.REJECTED, 0.80, Guard.REJECTION,
 					"\\bunfortunately\\b(?=[\\s\\S]{0,200}?\\b(?:application|candidacy)\\b)",
 					"(?<=\\b(?:application|candidacy)\\b[\\s\\S]{0,200})\\bunfortunately\\b"),
@@ -164,11 +186,22 @@ public class RuleClassifier implements EmailClassifier {
 					"\\b(?:invit\\w*|complete|take|start)\\b[^.!?\\n]{0,60}\\b(?:hackerrank|codesignal|codility|hirevue)\\b",
 					"\\b(?:hackerrank|codesignal|codility|hirevue)\\b[^.!?\\n]{0,60}\\b(?:invit\\w*|complete|take|start)\\b",
 					"\\bonline assessment\\b",
+					// The reader's own assessment: "Next Steps: Contoso Skills Assessment", "Please schedule your
+					// assessments here", "we invite you to a short assessment". Never "how our skills assessments work".
+					"\\binvit\\w* you to (?:[\\w-]+ ){0,4}?assessments?\\b",
+					"\\bnext steps?\\h*:\\h*[^.!?\\n]{0,60}?\\bassessments?\\b",
+					"\\bnext step (?:is|will be) (?:to (?:complete|take) )?(?:an?|your|the) [^.!?\\n]{0,60}?\\bassessments?\\b",
+					// Never "your application and assessment" nor "your assessment has been received".
+					"\\b(?:schedule|complete|take|start|begin) (?:your|the|these|this) (?:(?!(?:application|resume|résumé|cv)\\b)[\\w-]+ ){0,2}?assessments?\\b(?! (?:has|have) been (?:received|submitted|completed)\\b)",
 					"\\bcoding (?:challenge|assessment)\\b", "\\btake[-\\s]home\\b"),
 			new Rule("applied-confirm", DetectedStatus.APPLIED, 0.95, Guard.NONE,
 					"\\bthank(?:s| you) for (?:applying|your application)\\b",
 					"\\bthank(?:s| you) for your interest in (?:the|our|this) [^.!?\\n]{0,80}?\\b(?:position|role|opening|job)\\b",
 					"\\bwe(?:'ve| have)? received your application\\b",
+					// Workday: "Thank you for your resume submission with Contoso", "Congratulations on completing your
+					// application for…"
+					"\\bthank(?:s| you) for your (?:resume|résumé|cv) submission\\b",
+					"\\b(?:congratulations on|thank(?:s| you) for) (?:completing|submitting) your (?:job )?application\\b",
 					"\\byour application (?:was|has been) (?:successfully )?(?:sent|submitted|received)\\b",
 					// Subjects: "Application Received - Thank You!", "Application Success: Data Analyst"
 					"\\Aapplication (?:received|success)\\b", "\\bwe(?:'re| are) (?:currently )?reviewing your application\\b",
@@ -188,6 +221,10 @@ public class RuleClassifier implements EmailClassifier {
 					"\\A[^\\n]*?(?:\\bone-time (?:password|passcode|code)\\b|\\b(?:verification|security) (?:code|passcode)\\b)",
 					"\\Aapplicant privacy (?:notice|policy|statement)\\b",
 					"\\A[^\\n]*?\\byou(?:'ve| have) started your (?:job )?application\\b"),
+			// An assessment platform's receipt: "Assessment Completed - Confirmation Code Enclosed".
+			new Rule("ignore-receipt", DetectedStatus.IGNORE, 0.95, Guard.NONE,
+					"\\A[^\\n]*?\\bassessment (?:completed?|submitted|received)\\b",
+					"\\A[^\\n]*?\\bconfirmation code\\b"),
 			// AI-interview platforms nudging contributors: "Your interview is still waiting on your dashboard".
 			new Rule("ignore-marketing", DetectedStatus.IGNORE, 0.95, Guard.NONE,
 					"\\b(?:is|are) (?:still )?waiting (?:for you )?on your (?:\\w+ )?dashboard\\b"),
@@ -260,6 +297,10 @@ public class RuleClassifier implements EmailClassifier {
 						(a, b) -> b.confidence() > a.confidence() ? b : a);
 			}
 		}
+		if (isUnderAny(email.fromAddress(), JOB_SITE_SENDERS)) {
+			// A job site's "Take a skills assessment to stand out" is marketing, never an employer's assessment.
+			best.remove(DetectedStatus.OA);
+		}
 		if (isNurtureSender(email.fromAddress())) {
 			// A talent-community newsletter thanks for "applying" to the community, never to a job.
 			best.remove(DetectedStatus.APPLIED);
@@ -277,6 +318,13 @@ public class RuleClassifier implements EmailClassifier {
 		boolean confidentIgnore = result.status() == DetectedStatus.IGNORE && result.confidence() >= CONFIDENT;
 		if (email.bulk() && !anyStatus && !confidentIgnore && BULK_WORDS.matcher(text).find()) {
 			result = BULK_POSTING;
+		}
+		// Cold outreach ("Would you be interested in interviewing?"), events and prep material read like a step but may
+		// not be one: the step is kept, held below the threshold so the email goes to review rather than acting (or
+		// letting a weaker status such as APPLIED or IGNORE win).
+		if ((result.status() == DetectedStatus.INTERVIEW || result.status() == DetectedStatus.OA)
+				&& result.confidence() > OUTREACH_CAP && OUTREACH_OR_EVENT.matcher(text).find()) {
+			result = new Classification(result.status(), OUTREACH_CAP, result.rule() + "+outreach");
 		}
 		// The safety net: never let a rejection the rules missed pass as a confident confirmation or be dismissed as
 		// a posting. It only lowers confidence and never changes the status.
@@ -300,7 +348,8 @@ public class RuleClassifier implements EmailClassifier {
 	 * Rejection vocabulary anywhere, a progress word negated in its own sentence ("we can't move forward"), or an
 	 * invitation verb with a negation before it in its sentence ("we will not be scheduling an interview").
 	 */
-	private static boolean hasRejectionSignal(String text, List<Integer> sentenceEnds) {
+	private static boolean hasRejectionSignal(String fullText, List<Integer> sentenceEnds) {
+		String text = withoutBoilerplate(fullText, sentenceEnds);
 		if (REJECTION_SIGNAL.matcher(text).find()) {
 			return true;
 		}
@@ -326,18 +375,66 @@ public class RuleClassifier implements EmailClassifier {
 		Matcher invite = INVITE_VERB.matcher(text);
 		while (invite.find()) {
 			int sentenceStart = sentenceAround(sentenceEnds, text.length(), invite.start(), invite.end())[0];
-			if (NEGATOR.matcher(text.substring(sentenceStart, invite.start())).find()) {
+			String before = text.substring(sentenceStart, invite.start());
+			if (NEGATOR.matcher(before).find() && !NOUN_BEFORE.matcher(before).find()) {
 				return true;
 			}
 		}
 		Matcher m = FORWARD.matcher(text);
 		while (m.find()) {
 			int[] bounds = sentenceAround(sentenceEnds, text.length(), m.start(), m.end());
+			if (m.group().toLowerCase(Locale.ROOT).equals("progress")
+					&& NOUN_BEFORE.matcher(text.substring(bounds[0], m.start())).find()) {
+				continue;
+			}
 			if (NEGATOR.matcher(text.substring(bounds[0], bounds[1])).find()) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Ruling M2-R24: confirmation boilerplate that is conditional or about applicants in general ("If you are not
+	 * selected…", "Candidates not selected for a phone interview will be notified", "Unfortunately, due to the high
+	 * volume… we are unable to provide feedback", "If… other candidates have experiences better aligned…, you may not
+	 * hear from us") is not a rejection signal. Each sentence it fills is blanked (same length, so sentence ends stay
+	 * put). Only the boilerplate clause is blanked: a clause after it ("…; at this time we have chosen other
+	 * applicants") and every other sentence still count.
+	 */
+	private static final Pattern BOILERPLATE = compile(
+			"\\A[\\s\\-*\u2022]*(?:if|should) (?:you are|you're|you) not (?:be )?selected\\b"
+					+ "|\\b(?:candidates|applicants|those) not selected\\b[^.!?;\u2014\u2013]*\\bwill (?:not )?be (?:notified|contacted)\\b"
+					+ "|\\A[\\s\\-*\u2022]*unfortunately,? due to the (?:high|large|overwhelming|significant) (?:volume|number)\\b[^.!?;\u2014\u2013]*\\b(?:unable|not able|cannot|can't|can not)\\b(?: to)? "
+					+ "(?:provide (?:(?:individual|individualized|personal|personalized|specific) )?feedback|(?:respond|reply) (?:to )?(?:each|every|all|everyone|individual(?:ly)?)\\b)"
+					+ "|\\A[\\s\\-*\u2022]*if\\b[^.!?;\u2014\u2013]*\\bother (?:candidates|applicants)\\b[^.!?;\u2014\u2013]*\\byou (?:may|might) not hear (?:back )?from us\\b");
+
+	/**
+	 * Where a boilerplate clause ends inside its sentence: a dash, a semicolon, ", and", or a period with no space
+	 * after it ("…on file.Unfortunately…"). What follows is checked as usual.
+	 */
+	private static final Pattern CLAUSE_END = compile("[\u2014\u2013;]|\\s-\\s|,\\s*and\\b|\\.(?=\\S)");
+
+	private static String withoutBoilerplate(String text, List<Integer> sentenceEnds) {
+		StringBuilder out = null;
+		int start = 0;
+		for (int i = 0; i <= sentenceEnds.size(); i++) {
+			int end = i < sentenceEnds.size() ? sentenceEnds.get(i) : text.length();
+			Matcher m = end > start ? BOILERPLATE.matcher(text.substring(start, end)) : null;
+			if (m != null && m.find()) {
+				if (out == null) {
+					out = new StringBuilder(text);
+				}
+				String sentence = text.substring(start, end);
+				Matcher clauseEnd = CLAUSE_END.matcher(sentence);
+				int stop = clauseEnd.find(m.end()) ? clauseEnd.start() : sentence.length();
+				for (int j = start + m.start(); j < start + stop; j++) {
+					out.setCharAt(j, ' ');
+				}
+			}
+			start = end + 1;
+		}
+		return out == null ? text : out.toString();
 	}
 
 	/** Start and end of the sentence holding {@code [start, end)}. */
@@ -357,11 +454,15 @@ public class RuleClassifier implements EmailClassifier {
 	}
 
 	private static boolean isNurtureSender(String fromAddress) {
+		return isUnderAny(fromAddress, NURTURE_SENDERS);
+	}
+
+	private static boolean isUnderAny(String fromAddress, List<String> domains) {
 		if (fromAddress == null || fromAddress.indexOf('@') < 0) {
 			return false;
 		}
 		String host = fromAddress.substring(fromAddress.lastIndexOf('@') + 1).strip().toLowerCase(Locale.ROOT);
-		return NURTURE_SENDERS.stream().anyMatch(d -> host.equals(d) || host.endsWith("." + d));
+		return domains.stream().anyMatch(d -> host.equals(d) || host.endsWith("." + d));
 	}
 
 	/** Whether the rejection safety net capped this classification (it holds rejection vocabulary). */
@@ -380,10 +481,28 @@ public class RuleClassifier implements EmailClassifier {
 		return body.length() > BODY_CHARS ? body.substring(0, BODY_CHARS) : body;
 	}
 
-	/** Curly apostrophes made straight and non-breaking spaces made plain; null becomes {@code ""}. */
+	/**
+	 * Curly apostrophes made straight, non-breaking spaces made plain, and the HTML entities an HTML-to-text
+	 * conversion leaves behind ("&amp;nbsp;", "&amp;amp;") decoded; null becomes {@code ""}.
+	 */
 	static String normalize(String s) {
-		return s == null ? "" : s.replace((char) 0x2019, '\'').replace((char) 0x2018, '\'').replace((char) 0xA0, ' ');
+		if (s == null) {
+			return "";
+		}
+		String decoded = s.indexOf('&') < 0 ? s
+				: HTML_SPACE.matcher(s).replaceAll(" ")
+					.replace("&rsquo;", "'")
+					.replace("&lsquo;", "'")
+					.replace("&#39;", "'")
+					.replace("&apos;", "'")
+					.replace("&quot;", "\"")
+					.replace("&ndash;", "\u2013")
+					.replace("&mdash;", "\u2014")
+					.replace("&amp;", "&");
+		return decoded.replace((char) 0x2019, '\'').replace((char) 0x2018, '\'').replace((char) 0xA0, ' ');
 	}
+
+	private static final Pattern HTML_SPACE = Pattern.compile("&(?:nbsp|#160|#xa0);", Pattern.CASE_INSENSITIVE);
 
 	private static List<Integer> sentenceEnds(String text) {
 		List<Integer> ends = new ArrayList<>();

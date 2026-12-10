@@ -107,9 +107,11 @@ class SenderRulesTest {
 		assertThat(inbox.senderRules(other)).isEmpty();
 		assertThat(inbox.senderRules(owner)).hasSize(1);
 
-		// The other user's email from the same sender is not ignored.
+		// The other user's email from the same sender is not ignored by the owner's rule. (Ruling M2-R23 ignores it
+		// for having no job evidence, which is a different note.)
 		long theirs = received(other, "news@acme.example", "Acme");
-		assertThat(processor.process(theirs)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(processor.process(theirs)).isEqualTo(InboundEmailState.IGNORED);
+		assertThat(emails.findById(theirs).orElseThrow().getNote()).isEqualTo("Not about a job");
 
 		inbox.deleteSenderRule(owner, ruleId);
 		assertThat(inbox.senderRules(owner)).isEmpty();

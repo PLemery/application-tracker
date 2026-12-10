@@ -254,6 +254,77 @@ class EmailMatcherTest {
 		assertThat(result).isEqualTo(MatchResult.matched(1));
 	}
 
+	// Tuning round 2, addendum.
+
+	@Test
+	void placeholderApplicationMatchesAnyTitleAtItsCompany() {
+		var result = matcher.match(email("no-reply@greenhouse.io", "Contoso Hiring Team", "Thanks", ""),
+				new EmailExtraction("Contoso", "Data Analyst", 0.95), DetectedStatus.APPLIED,
+				List.of(app(1, "Contoso", null, EmailMatcher.PLACEHOLDER_TITLE), app(2, "Acme", null, "Data Analyst")));
+
+		assertThat(result).isEqualTo(MatchResult.matched(1));
+	}
+
+	@Test
+	void realTitleMatchBeatsThePlaceholder() {
+		var result = matcher.match(email("no-reply@greenhouse.io", "Contoso Hiring Team", "Thanks", ""),
+				new EmailExtraction("Contoso", "Data Analyst", 0.95), DetectedStatus.INTERVIEW,
+				List.of(app(1, "Contoso", null, EmailMatcher.PLACEHOLDER_TITLE), app(2, "Contoso", null, "Data Analyst")));
+
+		assertThat(result).isEqualTo(MatchResult.matched(2));
+	}
+
+	@Test
+	void exactTitlePicksBetweenOverlappingTitles() {
+		var candidates = List.of(app(1, "Contoso", null, "Software Engineer Intern"),
+				app(2, "Contoso", null, "Software Engineer Summer Intern"),
+				app(3, "Contoso", null, "Software Developer Co-op/Intern"), app(4, "Contoso", null, "Software Developer"));
+
+		var byReqTitle = matcher.match(email("no-reply@greenhouse.io", "Contoso Hiring Team", "Update", ""),
+				new EmailExtraction("Contoso", "R0003986 Software Engineer Intern", 0.95), DetectedStatus.REJECTED,
+				candidates);
+		var byExact = matcher.match(email("no-reply@greenhouse.io", "Contoso Hiring Team", "Update", ""),
+				new EmailExtraction("Contoso", "Software Developer Co-op/Intern", 0.95), DetectedStatus.REJECTED,
+				candidates);
+		var byText = matcher.match(email("no-reply@greenhouse.io", "Contoso Hiring Team",
+				"Your application for R0003986 Software Engineer Intern", ""), EmailExtraction.NONE,
+				DetectedStatus.REJECTED, candidates);
+		var unclear = matcher.match(email("no-reply@greenhouse.io", "Contoso Hiring Team", "Update", ""),
+				new EmailExtraction("Contoso", "Software", 0.95), DetectedStatus.REJECTED, candidates);
+
+		assertThat(byReqTitle).isEqualTo(MatchResult.matched(1));
+		assertThat(byExact).isEqualTo(MatchResult.matched(3));
+		assertThat(byText).isEqualTo(MatchResult.matched(1));
+		assertThat(unclear.kind()).isEqualTo(MatchResult.Kind.AMBIGUOUS);
+	}
+
+	// Tuning round 2, review fix round.
+
+	@Test
+	void incidentalWordIsNeverTheNamedTitle() {
+		var analyst = matcher.match(email("no-reply@greenhouse.io", "Contoso Hiring Team", "Update",
+				"Unfortunately we will not be moving forward with your candidacy. You may want to look at our Analyst openings."),
+				EmailExtraction.NONE, DetectedStatus.REJECTED,
+				List.of(app(1, "Contoso", null, "Analyst"), app(2, "Contoso", null, "Software Engineer")));
+		var intern = matcher.match(email("no-reply@greenhouse.io", "Contoso Hiring Team", "Update",
+				"Unfortunately we will not be moving forward with your candidacy. Our Intern program is very competitive."),
+				EmailExtraction.NONE, DetectedStatus.REJECTED,
+				List.of(app(1, "Contoso", null, "Intern"), app(2, "Contoso", null, "Data Analyst Intern")));
+
+		assertThat(analyst.kind()).isEqualTo(MatchResult.Kind.AMBIGUOUS);
+		assertThat(intern.kind()).isEqualTo(MatchResult.Kind.AMBIGUOUS);
+	}
+
+	@Test
+	void longerTitleWithAnotherSpecialtyIsNotTheShorterOne() {
+		var result = matcher.match(email("no-reply@greenhouse.io", "Contoso Hiring Team", "Thanks", ""),
+				new EmailExtraction("Contoso", "Software Engineer Intern - Mobile", 0.95), DetectedStatus.APPLIED,
+				List.of(app(1, "Contoso", null, "Software Engineer Intern"),
+						app(2, "Contoso", null, "Software Engineer Intern - Data")));
+
+		assertThat(result).isNotEqualTo(MatchResult.matched(1));
+	}
+
 	private static EmailMessage email(String from, String fromName, String subject, String body) {
 		return new EmailMessage("<id@test>", from, fromName, subject, Instant.parse("2026-12-06T12:00:00Z"), body);
 	}

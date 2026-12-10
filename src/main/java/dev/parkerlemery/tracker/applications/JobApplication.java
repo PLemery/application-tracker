@@ -111,6 +111,12 @@ public class JobApplication {
 		this.updatedAt = now;
 	}
 
+	/** Replaces the title alone (an email named the role of an application created without one). */
+	void renameTitle(String title, Instant now) {
+		this.title = title;
+		this.updatedAt = now;
+	}
+
 	void updateDetails(long companyId, ApplicationFields f, Instant now) {
 		this.companyId = companyId;
 		this.resumeId = f.resumeId();
