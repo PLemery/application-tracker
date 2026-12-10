@@ -274,6 +274,75 @@ class EmailFieldExtractorTest {
 		assertThat(extract("Application Success: developer", "Thanks.").title()).isNull();
 	}
 
+	// Tuning round 2.
+
+	@ParameterizedTest
+	@ValueSource(strings = {
+			"Thank you for your interest in Contoso. We will review your application.\n\nThis email was intended for Sam Example\nContoso, Inc. · 1 Main St",
+			"Thank you for your interest in Contoso. We will review your application. This email was intended for sam@example.com Contoso, Inc. · 1 Main St",
+			"Thank you for applying to a role at Contoso! We will review." })
+	void footerOrArticleIsNeverATitle(String body) {
+		assertThat(extract("Thank you for applying", body).title()).isNull();
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
+			"Thank you | Thank you for applying for the role of Technology Intern - Columbus, OH and nearby areas. We will be in touch. | Technology Intern - Columbus, OH and nearby areas",
+			"Thank you | Thank you for submitting your application for the position of Summer 2027 Intern - Software Engineering.&nbsp;Our team will review it. | Summer 2027 Intern - Software Engineering",
+			"Your Application For the Position Applications Programmer Intern | Thank you for your application for the role of Applications Programmer Intern, we will be reviewing it soon. | Applications Programmer Intern",
+			"Thank you | Hi Sam, thank you for taking the time to apply for the following position at Contoso: Position: Software Engineering - Intern, Bachelor’s Job Number: JR0286834 We will review. | Software Engineering - Intern, Bachelor's",
+			"Thank you | We received your application for the following role: Software Engineer Intern (2026-12557) What happens next? We review. | Software Engineer Intern",
+			"Thank you | Your application has been received for R26560 2027 Summer Internship - Software Engineering and we will review it. | 2027 Summer Internship - Software Engineering",
+			"Thank you | Thank you for your application for the role of Applications Programmer Intern, we will be reviewing it soon. | Applications Programmer Intern" })
+	void extractsRoundTwoTitleLayouts(String subject, String body, String title) {
+		assertThat(extract(subject, body).title()).isEqualTo(title);
+	}
+
+	@Test
+	void followingPositionAtGivesTheCompany() {
+		assertThat(extract("Thank you",
+				"Thank you for taking the time to apply for the following position at Contoso: Position: Data Analyst Job Number: JR1234567")
+			.company()).isEqualTo("Contoso");
+	}
+
+	@Test
+	void interestInTheRoleThenInTheCompanyGivesBoth() {
+		EmailMessage email = new EmailMessage("<t@x>", "contosoautomation@myworkday.com", null, "Thank you for applying",
+				Instant.EPOCH,
+				"Thank you for your interest in the Co-op, Embedded Software Engineer (Spring or Fall 2027) role. We "
+						+ "appreciate you taking the time to apply for this role, as well as for your interest in Contoso Automation.");
+
+		assertThat(extractor.extract(email)).isEqualTo(new EmailExtraction("Contoso Automation",
+				"Co-op, Embedded Software Engineer (Spring or Fall 2027)", 0.95));
+	}
+
+	@Test
+	void icimsSubjectTitleIsNeverTheCompany() {
+		EmailMessage email = new EmailMessage("<t@x>", "contoso@icims.com", "Contoso Electric Boat @ icims",
+				"Thank You for Applying for the Information Technology, Software Engineering, & Computer Science - 2027 Summer Internship Position at Contoso Electric Boat",
+				Instant.EPOCH, "Thank you for applying.");
+
+		assertThat(extractor.extract(email).company()).isEqualTo("Contoso Electric Boat");
+	}
+
+	@Test
+	void workdayAdminDisplayNameIsNeverTheCompany() {
+		EmailExtraction result = extractor.extract(EmailFixtures.load("workday-resume-submission.eml"));
+
+		assertThat(result).isEqualTo(new EmailExtraction("Contoso Financial", "Summer 2027 Technology Intern", 0.95));
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = {
+			"Thank you for applying | Thank you for applying for Intern Software Engineer (Summer 2027) at Contoso. We will review. | Intern Software Engineer (Summer 2027)",
+			"Thank you for applying for Intern Software Engineer (Summer 2027) at Contoso | We will review. | Intern Software Engineer (Summer 2027)",
+			"Thank you for applying | Your application for Software Development Intern (Summer 2027) has been received. | Software Development Intern (Summer 2027)",
+			"Thank you for applying | We received your application for Software Development Intern (Summer 2027), and we will review. | Software Development Intern (Summer 2027)",
+			"Thank you for applying | Thank you for applying to the Software Applications Intern (Fall 2027) position at Contoso. | Software Applications Intern (Fall 2027)" })
+	void titleKeepsItsClosingParenthesis(String subject, String body, String title) {
+		assertThat(extract(subject, body).title()).isEqualTo(title);
+	}
+
 	private EmailExtraction extract(String subject, String body) {
 		return extractor
 			.extract(new EmailMessage("<t@x>", "someone@example.com", null, subject, Instant.EPOCH, body));

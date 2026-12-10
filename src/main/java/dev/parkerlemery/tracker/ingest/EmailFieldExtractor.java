@@ -32,6 +32,9 @@ public class EmailFieldExtractor {
 			"^\\h*(?:the\\h+)?(?<company>[^\\n]{1,80}?)(?:'s)?\\h+(?:recruiting|talent\\h+acquisition|hiring|careers|talent)\\h+team\\h*$",
 			Pattern.CASE_INSENSITIVE | Pattern.MULTILINE), false, false);
 
+	/** A word that makes a phrase a job title: "Software Engineer Intern", "Data Analyst". */
+	private static final String TITLE_JOB_WORD = "(?:intern(?:ship)?|engineer|developer|analyst|scientist|co-?op|designer|programmer|specialist|technician|associate)";
+
 	/** A captured company in body text: anything on one line except punctuation, up to {@link #COMPANY_END}. */
 	private static final String COMPANY = "(?<company>[^\\n.!?,;:()]{1,200}?)" + COMPANY_END;
 
@@ -56,8 +59,20 @@ public class EmailFieldExtractor {
 			Template.subject("\\Awe(?:'re|\\h+are)\\h+(?:currently\\h+)?reviewing\\h+your\\h+application\\h+for\\h+(?:the\\h+)?(?<title>[^\\n]{1,200}?)\\h*$",
 					false),
 			// "your application to the position of Intern, IT Platforms.", "applied for the position Data Analyst with us"
-			Template.text("\\b(?:application|applied|applying) (?:for|to) the position (?:of )?(?<title>[^\\n.!?:]{1,200}?)(?= with us\\b| has been\\b| was\\b|\\h*[.!?\\n]|\\z)",
+			Template.text("\\b(?:application|applied|applying) (?:for|to) the (?:position|role) (?:of )?(?<title>[^\\n.!?:]{1,200}?)(?=,? with us\\b| has been\\b| was\\b|,\\h*(?:we|our|you|and)\\b|\\h*[.!?\\n]|\\z)",
 					false),
+			// "Your application has been received for R26560 2027 Summer Internship - Software Engineering and we will…"
+			Template.text("\\byour application has been (?:received|submitted) for (?:the )?(?:[A-Z]{1,3}\\d{4,}\\h+)?(?<title>"
+					+ VALUE + ")(?= and (?:we|our|you|a|one)\\b|\\h*[.!?,;\\n]|\\z)", false),
+			// "…the following role: Software Engineer Intern (2026-12557) What happens next?"
+			Template.text("\\bthe following (?:position|role|job|opening)(?: (?:at|with) [^\\n:]{1,100}?)?\\h*:\\h*(?!position:)(?<title>[^\\n.!?:()]{1,200}?(?:\\h*\\([^()\\n]{1,40}\\))?)(?=\\h*(?:[.!?,;\\n]|\\z)|(?<=\\)))",
+					false),
+			// "…apply for the following position at Contoso:"
+			Template.text("\\bthe following (?:position|role|job|opening) (?:at|with) " + COMPANY, false),
+			// Inline "Position: Software Engineering - Intern Job Number: JR0286834"
+			new Template(Pattern.compile(
+					"\\bPosition:\\h*(?<title>[^\\n:]{1,200}?)\\h+(?:Job\\h+(?:Number|ID|Code)|Req(?:uisition)?(?:\\h*(?:ID|Number|#))?|Location)\\h*:",
+					Pattern.CASE_INSENSITIVE), false, false),
 			// "applying for the Backend Engineer position at Lumora", "your application for our X role"
 			Template.text("\\b(?:applying|applied|application) (?:for|to) (?:the |our )?(?<title>" + VALUE
 					+ ") (?:position|role|opening|job)\\b(?: (?:at|with) " + COMPANY + ")?", false),
@@ -72,6 +87,13 @@ public class EmailFieldExtractor {
 					false),
 			// Ashby: "Thank you for applying to the Software Engineer, Intern at Contoso!"
 			Template.text("\\b(?:applying|applied) (?:for|to) the (?<title>" + VALUE + ") at " + COMPANY, true),
+			// "Thank you for applying for Intern Software Engineer (Summer 2027) at Contoso": the title must hold a job
+			// word, so "applying to Contoso at our office" is not read as one.
+			Template.text("\\b(?:applying|applied) (?:for|to) (?<title>[^\\n.!?]{0,150}?\\b" + TITLE_JOB_WORD
+					+ "\\b[^\\n.!?]{0,80}?) at " + COMPANY, true),
+			// "Thank you for your interest in the Co-op, Embedded Engineer role. … your interest in Contoso Automation."
+			Template.text("\\binterest in the (?<title>[^\\n.!?:]{1,200}?) (?:position|role|opening|job)\\b[.!?]?[^\\n]{0,300}?\\binterest in (?:joining )?(?!(?-i:the)\\b)"
+					+ COMPANY, true),
 			// "Thank you for your interest in the Data Analyst role at Contoso". Without the company it is as likely
 			// a rejection's opening ("…interest in the Backend Engineer position. After careful consideration…").
 			Template.text("\\binterest in (?:the )?(?<title>" + VALUE + "),? (?:position|role|opening|job) (?:at|with) "
@@ -173,11 +195,11 @@ public class EmailFieldExtractor {
 
 	/** Words a template sometimes catches that are never a company or title ("applied for the position"). */
 	private static final Pattern JUNK = Pattern.compile(
-			"^(?:the|a|an|this|that|these|those|it|one|more than one|thank(?:s| you)(?: for applying)?|.*\\blisted (?:below|above)\\b.*)$",
+			"^(?:the|a|an|this|that|these|those|it|one|more than one|thank(?:s| you)(?: for applying)?|this (?:e-?mail|message)\\b.*|.*\\bintended for\\b.*|.*\\blisted (?:below|above)\\b.*)$",
 			Pattern.CASE_INSENSITIVE);
 
 	/** A title that starts with a job word is the job's description, not its title ("position listed below"). */
-	private static final Pattern JOB_WORD_FIRST = Pattern.compile("^(?:position|role|job|opening)\\b",
+	private static final Pattern JOB_WORD_FIRST = Pattern.compile("^(?:position|role|job|opening|following)\\b",
 			Pattern.CASE_INSENSITIVE);
 
 	/** A plural or generic last word: "Software Engineering opportunities" names no single job. */

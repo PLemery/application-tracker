@@ -139,7 +139,9 @@ public class RuleClassifier implements EmailClassifier {
 					phrase("\\b(?:you|your (?:application|candidacy|profile)) (?:(?:have|has|were|was|are) )?not (?:been )?(?:selected|chosen)\\b"),
 					phrase("decided not to proceed"),
 					phrase("\\b(?:selected|chosen|hired|offered the (?:position|role) to) (?:another|a different) (?:candidate|applicant)\\b"),
-					phrase("\\bpursue (?:other )?candidates whose\\b"))),
+					phrase("\\bpursue (?:other )?candidates whose\\b"),
+					// "we have determined that there are other candidates that more closely match our requirements"
+					phrase("\\b(?:other|another) (?:candidates?|applicants?) (?:who|that|whose)(?: [\\w-]+){0,3}? (?:more closely|most closely|better|more) (?:match|matches|fit|fits|align|aligns|meet|meets)\\b"))),
 			new Rule("reject-weak", DetectedStatus.REJECTED, 0.80, Guard.REJECTION,
 					"\\bunfortunately\\b(?=[\\s\\S]{0,200}?\\b(?:application|candidacy)\\b)",
 					"(?<=\\b(?:application|candidacy)\\b[\\s\\S]{0,200})\\bunfortunately\\b"),
@@ -164,11 +166,18 @@ public class RuleClassifier implements EmailClassifier {
 					"\\b(?:invit\\w*|complete|take|start)\\b[^.!?\\n]{0,60}\\b(?:hackerrank|codesignal|codility|hirevue)\\b",
 					"\\b(?:hackerrank|codesignal|codility|hirevue)\\b[^.!?\\n]{0,60}\\b(?:invit\\w*|complete|take|start)\\b",
 					"\\bonline assessment\\b",
+					// "Next Steps: Contoso Skills Assessment", "Please schedule your assessments here"
+					"\\bskills? assessments?\\b",
+					"\\b(?:schedule|complete|take|start|begin) (?:your|the|these|this|our) (?:[\\w-]+ ){0,2}?assessments?\\b",
 					"\\bcoding (?:challenge|assessment)\\b", "\\btake[-\\s]home\\b"),
 			new Rule("applied-confirm", DetectedStatus.APPLIED, 0.95, Guard.NONE,
 					"\\bthank(?:s| you) for (?:applying|your application)\\b",
 					"\\bthank(?:s| you) for your interest in (?:the|our|this) [^.!?\\n]{0,80}?\\b(?:position|role|opening|job)\\b",
 					"\\bwe(?:'ve| have)? received your application\\b",
+					// Workday: "Thank you for your resume submission with Contoso", "Congratulations on completing your
+					// application for…"
+					"\\bthank(?:s| you) for your (?:resume|résumé|cv) submission\\b",
+					"\\b(?:congratulations on|thank(?:s| you) for) (?:completing|submitting) your (?:job )?application\\b",
 					"\\byour application (?:was|has been) (?:successfully )?(?:sent|submitted|received)\\b",
 					// Subjects: "Application Received - Thank You!", "Application Success: Data Analyst"
 					"\\Aapplication (?:received|success)\\b", "\\bwe(?:'re| are) (?:currently )?reviewing your application\\b",

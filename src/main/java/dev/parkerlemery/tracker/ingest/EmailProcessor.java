@@ -65,6 +65,10 @@ public class EmailProcessor {
 			ApplicationStatus.INTERVIEW, ApplicationStatus.OFFER, ApplicationStatus.REJECTED, ApplicationStatus.GHOSTED,
 			ApplicationStatus.WITHDRAWN);
 
+	/** "your application", "your job application", "your candidacy". */
+	private static final java.util.regex.Pattern YOUR_APPLICATION = java.util.regex.Pattern
+		.compile("\\byour\\s+(?:job\\s+)?(?:application|candidacy)\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
+
 	private final InboundEmailRepository emails;
 
 	private final SenderRuleRepository senderRules;
@@ -193,9 +197,11 @@ public class EmailProcessor {
 	private Outcome decide(long userId, InboundEmail email, EmailMessage message, Classification classification,
 			EmailExtraction extraction, MatchResult match, List<MatchCandidate> candidates, boolean trustedSender) {
 		Long linked = match.kind() == MatchResult.Kind.MATCHED ? match.applicationId() : null;
-		// Rows 1 and 2: nothing to act on.
+		// Rows 1 and 2: nothing to act on. An ignored email is linked only when it is about the owner's application
+		// ("Your application was viewed"): a posting or alert naming a tracked company is not.
 		if (classification.status() == DetectedStatus.IGNORE && classification.confidence() >= THRESHOLD) {
-			return new Outcome(InboundEmailState.IGNORED, linked, null, NOTE_IGNORED);
+			return new Outcome(InboundEmailState.IGNORED, aboutAnApplication(message) ? linked : null, null,
+					NOTE_IGNORED);
 		}
 		Optional<ApplicationStatus> target = classification.status().toStatus();
 		if (target.isEmpty() || classification.confidence() < THRESHOLD) {
@@ -252,6 +258,11 @@ public class EmailProcessor {
 			return new Outcome(InboundEmailState.AUTO_APPLIED, appId, null, NOTE_CREATED);
 		}
 		return new Outcome(InboundEmailState.PENDING_REVIEW, null, null, aboutAJob ? NOTE_NO_MATCH : NOTE_NOT_A_JOB);
+	}
+
+	/** Whether the email speaks of the reader's own application or candidacy. */
+	static boolean aboutAnApplication(EmailMessage message) {
+		return YOUR_APPLICATION.matcher(RuleClassifier.text(message)).find();
 	}
 
 	/** The owner's applications with their companies. */

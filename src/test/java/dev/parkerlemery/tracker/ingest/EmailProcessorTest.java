@@ -611,6 +611,40 @@ class EmailProcessorTest {
 		assertThat(emails.insertIfAbsent(u, message, clock.instant())).isFalse();
 	}
 
+	// Tuning round 2.
+
+	@Test
+	void jobPostingNamingATrackedApplicationIsIgnoredButNotLinked() {
+		long u = user();
+		track(u, "Brightpath Labs", "Software Engineer", APPLIED);
+		long email = store(u, "linkedin-company-is-hiring.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.IGNORED);
+		assertThat(reload(u, email).getApplicationId()).isNull();
+	}
+
+	@Test
+	void resumeSubmissionConfirmationCreatesAnApplication() {
+		long u = user();
+		long email = store(u, "workday-resume-submission.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+
+		ApplicationDetails d = applications.get(u, reload(u, email).getApplicationId());
+		assertThat(d.companyName()).isEqualTo("Contoso Financial");
+		assertThat(d.title()).isEqualTo("Summer 2027 Technology Intern");
+	}
+
+	@Test
+	void rejectionWithTalentCommunityFooterRejectsTheTrackedApplication() {
+		long u = user();
+		long app = track(u, "Contoso", "AI Development Intern - Information Services (Summer 2027)", APPLIED);
+		long email = store(u, "rejection-closer-match-talent-community.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+		assertThat(status(u, app)).isEqualTo(REJECTED);
+	}
+
 	private long user() {
 		return testUsers.create().id();
 	}

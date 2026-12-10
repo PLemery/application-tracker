@@ -750,6 +750,63 @@ class RuleClassifierTest {
 		assertThat(classify(subject, "Details inside.").status()).isNotEqualTo(DetectedStatus.INTERVIEW);
 	}
 
+	// Tuning round 2.
+
+	@Test
+	void skillsAssessmentInviteIsOaEvenInBulk() {
+		Classification result = classifier.classify(EmailFixtures.load("assessment-invite-skills.eml"));
+
+		assertThat(result.status()).isEqualTo(DetectedStatus.OA);
+		assertThat(result.confidence()).isGreaterThanOrEqualTo(0.9);
+	}
+
+	@Test
+	void assessmentFollowUpsAreNotIgnored() {
+		Classification followUp = classifier.classify(new EmailMessage("<t@x>", "careers@contoso.com",
+				"Contoso Human Resources", "Contoso - Skills Assessment Follow Up", Instant.EPOCH,
+				"Hi Sam,\n\nThis is a reminder to please schedule your skills assessments here within the next two business days.",
+				true));
+		Classification stillInterested = classifier.classify(new EmailMessage("<t@x>", "careers@contoso.com",
+				"Contoso Human Resources", "Contoso - Following up on your application", Instant.EPOCH,
+				"Hi Sam,\n\nIt looks like you were unable to complete your assessments. Are you still interested in being "
+						+ "considered for the Software Developer Intern - Summer 2027 team? If so, please complete these "
+						+ "assessments this week.",
+				true));
+
+		assertThat(followUp.status()).isEqualTo(DetectedStatus.OA);
+		assertThat(stillInterested.status()).isEqualTo(DetectedStatus.OA);
+	}
+
+	@Test
+	void resumeSubmissionConfirmationIsApplied() {
+		Classification result = classifier.classify(EmailFixtures.load("workday-resume-submission.eml"));
+
+		assertThat(result).isEqualTo(new Classification(DetectedStatus.APPLIED, 0.95, "applied-confirm"));
+	}
+
+	@Test
+	void otherCandidatesThatMoreCloselyMatchIsARejectionThatBeatsIgnore() {
+		assertThat(classifier.classify(EmailFixtures.load("rejection-closer-match-talent-community.eml")))
+			.isEqualTo(new Classification(DetectedStatus.REJECTED, 0.95, "reject-strong"));
+		assertThat(classify("Thanks for your interest in Contoso, Inc.",
+				"After careful consideration, we have determined that there are other candidates that more closely "
+						+ "match our requirements at this time.")
+			.status()).isEqualTo(DetectedStatus.REJECTED);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "We have selected other candidates for this position to move forward with the interview process.",
+			"We will not be progressing your application to the next stage.",
+			"At this time we are not moving forward with your application on this particular position.",
+			"Unfortunately, we have decided not to proceed with your candidacy." })
+	void realRejectionsStayRejected(String sentence) {
+		Classification result = classify("Your application to Contoso",
+				"Thank you for applying for the Software Engineer Intern role. " + sentence);
+
+		assertThat(result.status() == DetectedStatus.REJECTED || result.confidence() <= 0.85).as(result.toString())
+			.isTrue();
+	}
+
 	private Classification classify(String subject, String body) {
 		return classifier
 			.classify(new EmailMessage("<t@x>", "someone@example.com", null, subject, Instant.EPOCH, body));
