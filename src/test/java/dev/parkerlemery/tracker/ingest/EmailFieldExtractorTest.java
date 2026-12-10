@@ -216,6 +216,55 @@ class EmailFieldExtractorTest {
 		assertThat(extractor.extract(email)).isEqualTo(new EmailExtraction("WWI", "Data Analyst", 0.95));
 	}
 
+	// Fix round 1.
+
+	@Test
+	void talentCommunityInterestGivesNoTitle() {
+		EmailExtraction result = extract("Thanks for your interest",
+				"Thanks for your interest in Software Engineering opportunities at Contoso. Join our talent community.");
+
+		assertThat(result.title()).isNull();
+	}
+
+	@Test
+	void titleMustStartWithACapital() {
+		assertThat(extract("Hi", "Thank you for your interest in software roles at Contoso.").title()).isNull();
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = { "Jane Doe | rec@hire.lever.co", "Pat from Contoso Recruiting | no-reply@hire.lever.co",
+			"Pat Smith, Talent | no-reply@hire.lever.co", "University Careers | no-reply@hire.lever.co" })
+	void personOrDepartmentDisplayNameIsNotTheCompany(String name, String address) {
+		assertThat(EmailFieldExtractor.displayNameCompany(name, address)).isNull();
+	}
+
+	@Test
+	void plainDisplayNameNeedsAMailboxAddress() {
+		assertThat(EmailFieldExtractor.displayNameCompany("Contoso", "no-reply@hire.lever.co")).isEqualTo("Contoso");
+		assertThat(EmailFieldExtractor.displayNameCompany("Contoso", "jane@hire.lever.co")).isNull();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "Campus Recruiting Team", "Early Careers Recruiting Team", "Global Talent Acquisition Team",
+			"University Recruiting Team" })
+	void departmentSignatureIsNotTheCompany(String signature) {
+		EmailExtraction result = extract("Thank you for applying",
+				"Your application for Data Analyst has been received.\n\nBest,\n" + signature);
+
+		assertThat(result.company()).isNull();
+	}
+
+	@Test
+	void jobviteSubjectCompanyStopsAtTheVerb() {
+		assertThat(extract("Your application for Data Analyst at Contoso has been received", "Thanks.").company())
+			.isEqualTo("Contoso");
+	}
+
+	@Test
+	void rejectionOrFillerWordIsNotATitle() {
+		assertThat(extract("Application Success: Unfortunately", "Thanks.").title()).isNull();
+	}
+
 	private EmailExtraction extract(String subject, String body) {
 		return extractor
 			.extract(new EmailMessage("<t@x>", "someone@example.com", null, subject, Instant.EPOCH, body));

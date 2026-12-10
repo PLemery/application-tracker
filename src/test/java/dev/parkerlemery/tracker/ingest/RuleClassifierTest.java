@@ -695,6 +695,61 @@ class RuleClassifierTest {
 		assertThat(nurture.status() == DetectedStatus.REJECTED || nurture.confidence() < 0.9).isTrue();
 	}
 
+	// Fix round 1.
+
+	@Test
+	void accountWordingInTheBodyNeverIgnoresStatusMail() {
+		assertThat(classify("Update on your application", "Reset your password here to see your application status.")
+			.status()).isNotEqualTo(DetectedStatus.IGNORE);
+		assertThat(classify("Next steps with Contoso", "Please note: we will never ask for your verification code.")
+			.status()).isNotEqualTo(DetectedStatus.IGNORE);
+	}
+
+	@Test
+	void talentCommunityInterestIsNotApplied() {
+		assertThat(classify("Thanks for your interest in Software Engineering opportunities at Contoso",
+				"Join our talent community to hear about new openings.").status())
+			.isNotEqualTo(DetectedStatus.APPLIED);
+		assertThat(classify("Thank you for your interest in Contoso internships",
+				"Join our talent community.").status()).isNotEqualTo(DetectedStatus.APPLIED);
+	}
+
+	@Test
+	void nurtureSenderIsNeverApplied() {
+		Classification result = classifier.classify(new EmailMessage("<t@x>", "contoso@nurture.icims.com",
+				"Contoso Talent Acquisition", "Thank you for applying to our talent community", Instant.EPOCH,
+				"Thank you for applying. We will share new roles with you."));
+
+		assertThat(result.status()).isNotEqualTo(DetectedStatus.APPLIED);
+	}
+
+	@Test
+	void differentDirectionCapsAConfirmation() {
+		Classification result = classify("Thank you for your interest in the Data Analyst Intern role at Contoso",
+				"Thank you for applying. After review, we have decided to go in a different direction.");
+
+		assertThat(result.status()).isNotEqualTo(DetectedStatus.UNKNOWN);
+		assertThat(result.confidence()).isLessThan(0.9);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "Our team has extended an offer to another candidate.",
+			"We have selected other candidates for the next round.",
+			"We offered the position to someone else.", "We are going in a different direction." })
+	void rulingM2R20WordingIsARejectionSignal(String sentence) {
+		assertThat(RuleClassifier.hasRejectionSignal(
+				new EmailMessage("<t@x>", "a@contoso.example", null, "Update", Instant.EPOCH, sentence)))
+			.isTrue();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "Free mock technical interview for students", "Phone interview with Contoso cancelled",
+			"Technical interview feedback", "Phone interview update", "Technical interview webinar",
+			"Video interview workshop", "Phone interview outcome", "Technical interview decision" })
+	void interviewSubjectsThatAreNotInvitations(String subject) {
+		assertThat(classify(subject, "Details inside.").status()).isNotEqualTo(DetectedStatus.INTERVIEW);
+	}
+
 	private Classification classify(String subject, String body) {
 		return classifier
 			.classify(new EmailMessage("<t@x>", "someone@example.com", null, subject, Instant.EPOCH, body));

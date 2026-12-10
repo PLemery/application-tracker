@@ -27,6 +27,11 @@ public class EmailFieldExtractor {
 	/** Where a captured company ends: punctuation, a line end, or a joining word. */
 	private static final String COMPANY_END = "(?=\\h*(?:[.!?,;:()\\n]|$)|\\h+(?:(?:and|for|as)\\b|[-–|]\\h))";
 
+	/** Signature line: "The Contoso Talent Acquisition Team", "Contoso Recruiting Team"; never a department. */
+	private static final Template SIGNATURE = new Template(Pattern.compile(
+			"^\\h*(?:the\\h+)?(?<company>[^\\n]{1,80}?)(?:'s)?\\h+(?:recruiting|talent\\h+acquisition|hiring|careers|talent)\\h+team\\h*$",
+			Pattern.CASE_INSENSITIVE | Pattern.MULTILINE), false, false);
+
 	/** A captured company in body text: anything on one line except punctuation, up to {@link #COMPANY_END}. */
 	private static final String COMPANY = "(?<company>[^\\n.!?,;:()]{1,200}?)" + COMPANY_END;
 
@@ -42,7 +47,7 @@ public class EmailFieldExtractor {
 			Template.subject("\\A(?<company>[^|\\n]{1,100}?)\\h*\\|\\h*(?:thank(?:s|\\h+you)\\h+for\\h+(?:applying|your\\h+application)|application\\h+(?:confirmation|received|submitted))\\b",
 					false),
 			// Jobvite subject: "Your application for Data Analyst at Contoso Co., LLC"
-			Template.subject("\\Ayour\\h+application\\h+for\\h+(?:the\\h+)?(?<title>[^\\n]{1,200}?)\\h+at\\h+(?<company>[^\\n]{1,100}?)\\h*$",
+			Template.subject("\\Ayour\\h+application\\h+for\\h+(?:the\\h+)?(?<title>[^\\n]{1,200}?)\\h+at\\h+(?<company>[^\\n]{1,100}?)(?:\\h+(?:has\\h+been|was|is)\\b[^\\n]*)?\\h*$",
 					true),
 			// iCIMS subject: "Thank You from Contoso® - Data Analyst, Summer 2027 Application"
 			Template.subject("\\Athank(?:s|\\h+you)\\h+from\\h+(?<company>[^\\n]{1,100}?)\\h+[-–]\\h+(?<title>[^\\n]{1,200}?)\\h+application\\h*$",
@@ -99,21 +104,39 @@ public class EmailFieldExtractor {
 			new Template(Pattern.compile(
 					"\\A(?:application (?:received|submitted|confirmation|success)|thank(?:s| you) for applying)\\h*[:\\-–|]\\h*(?<title>[^\\n]{1,200})$",
 					Pattern.CASE_INSENSITIVE | Pattern.MULTILINE), false, false),
-			// Signature line: "The Contoso Talent Acquisition Team", "Contoso Recruiting Team"
-			new Template(Pattern.compile(
-					"^\\h*(?:the\\h+)?(?<company>[^\\n]{1,80}?)(?:'s)?\\h+(?:recruiting|talent\\h+acquisition|hiring|careers|talent)\\h+team\\h*$",
-					Pattern.CASE_INSENSITIVE | Pattern.MULTILINE), false, false));
+			SIGNATURE);
 
 	/**
 	 * Display names that carry the employer on a shared sender: "Contoso @ icims", "Contoso - Workday", "Contoso
 	 * Hiring Team", "Contoso Careers". Group {@code company}.
 	 */
 	private static final Pattern DISPLAY_NAME_COMPANY = Pattern.compile(
-			"^(?:the\\s+)?(?<company>.+?)\\s+(?:@\\s+icims|(?:hiring|recruiting|talent|careers)(?:\\s+team)?|talent\\s+acquisition(?:\\s+team)?|careers)$",
+			"^(?:the\\s+)?(?<company>.+?)\\s+(?:@\\s+icims|(?:hiring|recruiting|careers)(?:\\s+team)?|talent\\s+team|talent\\s+acquisition(?:\\s+team)?)$",
 			Pattern.CASE_INSENSITIVE);
 
 	/** A Workday display name: "Contoso - Workday", "Contoso Workday". */
 	private static final Pattern WORKDAY_DISPLAY_NAME = Pattern.compile("^(?<company>.+?)\\s*-?\\s*workday$",
+			Pattern.CASE_INSENSITIVE);
+
+	/** A shared mailbox's local part: only from one is a plain display name the employer's. */
+	private static final Pattern MAILBOX_LOCAL_PART = Pattern.compile(
+			"^(?:no-?reply|noreply|do-?not-?reply|donotreply|notifications?|careers|jobs|recruiting|talent|hiring|hr|mail)(?:[-_.+].*)?$",
+			Pattern.CASE_INSENSITIVE);
+
+	/**
+	 * A department, not an employer ("Campus Recruiting Team", "Global Talent Acquisition"): the whole value, or a
+	 * trailing part that is cut ("Contoso Campus" → "Contoso").
+	 */
+	private static final String DEPARTMENT = "(?:campus|university|early(?:\\s+(?:careers?|talent))?|global|corporate|hr|human\\s+resources|people|talent(?:\\s+acquisition)?|recruiting|student\\s+programs?)";
+
+	private static final Pattern DEPARTMENT_ONLY = Pattern.compile("^(?:" + DEPARTMENT + "\\s*)+$",
+			Pattern.CASE_INSENSITIVE);
+
+	private static final Pattern TRAILING_DEPARTMENT = Pattern.compile("(?:\\s+" + DEPARTMENT + ")+$",
+			Pattern.CASE_INSENSITIVE);
+
+	/** A person's display name: "Pat from Contoso", "Pat Smith, Talent" (a legal-suffix comma is fine). */
+	private static final Pattern PERSON_NAME = Pattern.compile("\\sfrom\\s|,(?!\\s*(?:inc|llc|ltd|corp|co)\\b\\.?)",
 			Pattern.CASE_INSENSITIVE);
 
 	/** ATS domains whose display name is the employer's name as it stands ("Contoso" via Lever). */
@@ -157,6 +180,16 @@ public class EmailFieldExtractor {
 	private static final Pattern JOB_WORD_FIRST = Pattern.compile("^(?:position|role|job|opening)\\b",
 			Pattern.CASE_INSENSITIVE);
 
+	/** A plural or generic last word: "Software Engineering opportunities" names no single job. */
+	private static final Pattern GENERIC_TAIL = Pattern.compile(
+			"\\b(?:roles|positions|opportunities|internships|openings|programs|jobs|careers|community)$",
+			Pattern.CASE_INSENSITIVE);
+
+	/** Rejection or filler words a subject template can catch as a title ("Application Success: Unfortunately"). */
+	private static final Pattern FILLER_TITLE = Pattern.compile(
+			"^(?:unfortunately|regret(?:fully)?|update[sd]?|status|next steps|received|confirmed|confirmation|success(?:ful)?|submitted|thank you|thanks|important|action required)$",
+			Pattern.CASE_INSENSITIVE);
+
 	/** A lowercase article first: "a job or" is a phrase, not a title (case-sensitive: "A/B Test Engineer" is fine). */
 	private static final Pattern ARTICLE_FIRST = Pattern.compile("^(?:a|an)\\s");
 
@@ -178,6 +211,9 @@ public class EmailFieldExtractor {
 				while (m.find() && (company == null || title == null)) {
 					String foundCompany = hasGroup(template.pattern(), "company") ? valid(m.group("company"), true)
 							: null;
+					if (template == SIGNATURE) {
+						foundCompany = withoutDepartment(foundCompany);
+					}
 					String foundTitle = hasGroup(template.pattern(), "title") ? valid(m.group("title"), false) : null;
 					if (template.paired() && (foundCompany == null || foundTitle == null)) {
 						continue;
@@ -225,13 +261,23 @@ public class EmailFieldExtractor {
 		else if (named.matches()) {
 			raw = named.group("company");
 		}
-		else if (isUnder(host, EMPLOYER_NAMED_SENDERS)) {
+		else if (isUnder(host, EMPLOYER_NAMED_SENDERS) && fromAddress.indexOf('@') > 0
+				&& MAILBOX_LOCAL_PART.matcher(fromAddress.substring(0, fromAddress.lastIndexOf('@'))).matches()) {
 			raw = name;
 		}
-		if (raw == null || MAILBOX_NAME.matcher(raw).find()) {
+		if (raw == null || MAILBOX_NAME.matcher(raw).find() || PERSON_NAME.matcher(raw).find()) {
 			return null;
 		}
-		return clean(raw, true, false);
+		return withoutDepartment(clean(raw, true, false));
+	}
+
+	/** Null for a department name, else the value with a trailing department cut ("Contoso Campus" → "Contoso"). */
+	private static String withoutDepartment(String company) {
+		if (company == null || DEPARTMENT_ONLY.matcher(company).matches()) {
+			return null;
+		}
+		String cut = TRAILING_DEPARTMENT.matcher(company).replaceFirst("").strip();
+		return cut.isEmpty() ? null : cut;
 	}
 
 	/** The tenant as the email spells it ("WWI" for tenant {@code wwi}), else as given. */
@@ -281,7 +327,9 @@ public class EmailFieldExtractor {
 				|| TITLE_WORD.matcher(value).find())) {
 			return null;
 		}
-		if (!company && (JOB_WORD_FIRST.matcher(value).find() || ARTICLE_FIRST.matcher(value).find())) {
+		if (!company && (JOB_WORD_FIRST.matcher(value).find() || ARTICLE_FIRST.matcher(value).find()
+				|| !Character.isUpperCase(value.codePointAt(0)) && !Character.isDigit(value.codePointAt(0))
+				|| GENERIC_TAIL.matcher(value).find() || FILLER_TITLE.matcher(value).matches())) {
 			return null;
 		}
 		return value;

@@ -66,7 +66,10 @@ public class RuleClassifier implements EmailClassifier {
 			+ "|\\bnot (?:been )?selected\\b"
 			+ "|\\b(?:position|role|opening|vacancy) (?:has been|have been|was|is) (?:now )?filled\\b"
 			+ "|\\bfilled the (?:position|role)\\b"
-			+ "|\\bdecided not to\\b|\\b(?:will not|won't) be (?:moving|proceeding|advancing|continuing)\\b");
+			+ "|\\bdecided not to\\b|\\b(?:will not|won't) be (?:moving|proceeding|advancing|continuing)\\b"
+			// Ruling M2-R20.
+			+ "|\\bdifferent direction\\b|\\bextended an offer to (?:another|a different) (?:candidate|applicant)\\b"
+			+ "|\\bselected other candidates\\b|\\boffered the (?:position|role|job) to someone else\\b");
 
 	/**
 	 * Rejection vocabulary too, except in stock job-alert wording ("apply now and stand out from other applicants"):
@@ -154,7 +157,7 @@ public class RuleClassifier implements EmailClassifier {
 					// A subject naming a kind of interview: "Technical Interview - Pat", "Re: Phone Interview with
 					// Contoso- Data Analyst", "Confirmed: Contoso Teams interview (Jordan)". Not advice or marketing
 					// ("5 Phone Interview Tips", "How to ace your technical interview").
-					"\\A(?:(?:re|fw|fwd|confirmed|reminder|updated?)\\h*:\\h*)*(?![^\\n]*\\b(?:you|your|tips|how|ace|ready|prepare|prep|guide|questions)\\b)(?:[^\\n]{0,60}?\\h)?(?:technical|phone|video|virtual|teams|zoom|onsite|on-site|final|panel|behavioral)[\\h-]+interview\\b(?=\\h*(?:\\n|\\z|[-–(:|]|with\\b|for\\b))",
+					"\\A(?:(?:re|fw|fwd|confirmed|reminder|updated?)\\h*:\\h*)*(?![^\\n]*\\b(?:you|your|tips|how|ace|ready|prepare|prep|guide|questions|mock|webinar|workshop|cancell?ed|outcome|decision|feedback|update)\\b)(?:[^\\n]{0,60}?\\h)?(?:technical|phone|video|virtual|teams|zoom|onsite|on-site|final|panel|behavioral)[\\h-]+interview\\b(?=\\h*(?:\\n|\\z|[-–(:|]|with\\b|for\\b))",
 					"\\b(?:share|send|provide|confirm|let (?:me|us) know|what is|what's) (?:me |us )?your availability\\b",
 					"\\bschedule (?:a|an|your) (?:(?:quick|brief|short|initial|first|\\d+[-\\s]?(?:minute|min))\\s+)?(?:(?:phone|video|technical|virtual|intro|introductory)\\s+)?(?:call|chat|interview|phone screen|screen|conversation)\\b"),
 			new Rule("oa-platform", DetectedStatus.OA, 0.95, Guard.INVITATION,
@@ -173,15 +176,18 @@ public class RuleClassifier implements EmailClassifier {
 					"\\Athank(?:s| you) from [^\\n]{1,100}?\\h[-–]\\h[^\\n]{1,200}?\\happlication\\h*(?:\\n|\\z)",
 					// A subject thanking for interest in a job title, not a company ("Thanks for your interest in
 					// Contoso" opens many rejections): "Thank You for your interest in Data Analyst Intern at Contoso"
-					"\\Athank(?:s| you) (?:for|in) your interest in [^\\n]{0,150}?\\b(?:intern(?:ship)?s?|engineer(?:ing)?|developer|analyst|scientist|co-?op|position|role)\\b"),
+					// Never plural or generic ("…interest in Software Engineering opportunities at Contoso" is a
+					// talent-community mail).
+					"\\Athank(?:s| you) (?:for|in) your interest in (?![^\\n]*\\b(?:roles|positions|opportunities|internships|openings|programs|jobs|careers|community)\\b)[^\\n]{0,150}?\\b(?:intern(?:ship)?|engineer(?:ing)?|developer|analyst|scientist|co-?op|position|role)\\b"),
 			// Candidate-account admin, privacy notices and an application only started, not submitted (the ATS sends
 			// a separate confirmation when it is).
+			// Subject only: status mail often mentions a password reset or a code in its footer.
 			new Rule("ignore-account", DetectedStatus.IGNORE, 0.95, Guard.NONE,
-					"\\bverify your (?:candidate |email )?(?:account|email(?: address)?)\\b",
-					"\\breset your password\\b|\\bpassword reset\\b",
-					"\\bone-time (?:password|passcode|code)\\b|\\b(?:verification|security) (?:code|passcode)\\b|\\bpasscode for account verification\\b",
+					"\\A[^\\n]*?\\bverify your (?:candidate |email )?(?:account|email(?: address)?)\\b",
+					"\\A[^\\n]*?(?:\\breset your password\\b|\\bpassword reset\\b)",
+					"\\A[^\\n]*?(?:\\bone-time (?:password|passcode|code)\\b|\\b(?:verification|security) (?:code|passcode)\\b)",
 					"\\Aapplicant privacy (?:notice|policy|statement)\\b",
-					"\\byou(?:'ve| have) started your (?:job )?application\\b|\\bthanks for starting your application\\b"),
+					"\\A[^\\n]*?\\byou(?:'ve| have) started your (?:job )?application\\b"),
 			// AI-interview platforms nudging contributors: "Your interview is still waiting on your dashboard".
 			new Rule("ignore-marketing", DetectedStatus.IGNORE, 0.95, Guard.NONE,
 					"\\b(?:is|are) (?:still )?waiting (?:for you )?on your (?:\\w+ )?dashboard\\b"),
@@ -255,6 +261,8 @@ public class RuleClassifier implements EmailClassifier {
 			}
 		}
 		if (isNurtureSender(email.fromAddress())) {
+			// A talent-community newsletter thanks for "applying" to the community, never to a job.
+			best.remove(DetectedStatus.APPLIED);
 			best.merge(DetectedStatus.IGNORE, NURTURE, (a, b) -> b.confidence() > a.confidence() ? b : a);
 		}
 		Classification result = PRECEDENCE.stream()
