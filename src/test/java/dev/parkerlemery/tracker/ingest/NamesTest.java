@@ -63,6 +63,22 @@ class NamesTest {
 		assertThat(Names.isJobSiteSender(from)).isFalse();
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { "a@talent.icims.eu", "a.hr@adp.com", "no-reply@ats.rippling.com",
+			"do-not-reply@mail.paylocity.com", "donotreply@msg.paycomonline.com" })
+	void moreAtsPlatformsAreJobSitesNamingNoCompany(String from) {
+		assertThat(Names.isJobSiteSender(from)).isTrue();
+		assertThat(Names.senderCompanyKey(from)).isEmpty();
+	}
+
+	@Test
+	void workdayTenantComesFromTheSubdomainOrTheApexAddress() {
+		assertThat(Names.workdayTenant("acme@acme.wd5.myworkday.com")).contains("Acme");
+		assertThat(Names.workdayTenant("contoso@myworkday.com")).contains("Contoso");
+		assertThat(Names.workdayTenant("noreply@myworkday.com")).isEmpty();
+		assertThat(Names.workdayTenant("contoso@example.com")).isEmpty();
+	}
+
 	@Test
 	void apexWorkdayHasNoTenant() {
 		assertThat(Names.senderCompanyKey("noreply@myworkday.com")).isEmpty();

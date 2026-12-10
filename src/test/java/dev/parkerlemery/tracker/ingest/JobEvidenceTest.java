@@ -62,6 +62,37 @@ class JobEvidenceTest {
 			.isEqualTo(2);
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { "acme+autoreply@talent.icims.eu", "acme+autoreply@talent.icims.com", "acme.hr@adp.com",
+			"no-reply@ats.rippling.com", "do-not-reply@mail.paylocity.com", "donotreply@msg.paycomonline.com",
+			"notification@smartrecruiters.com" })
+	void atsPlatformSenderIsAStrongSignal(String from) {
+		assertThat(JobEvidence.score(email(from, "Thank you for your application", "Thanks."))).isEqualTo(2);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "workday-pipe-subject-confirmation.eml",
+			"workday-display-name-confirmation.eml", "workday-tenant-only-confirmation.eml",
+			"workday-job-application-line.eml", "workday-position-listed-below.eml",
+			"workday-applied-for-the-position.eml", "workday-reviewing-your-application.eml",
+			"icims-position-of-confirmation.eml", "icims-application-success.eml", "icims-thank-you-from.eml",
+			"icims-interest-in-title.eml", "paylocity-confirmation.eml", "adp-confirmation.eml",
+			"rippling-confirmation.eml", "smartrecruiters-application-to-company.eml",
+			"jobvite-application-for-title-at-company.eml", "greenhouse-pipe-subject-confirmation.eml",
+			"ashby-applying-to-the-title-at-company.eml", "received-interest-in-title-at-company.eml" })
+	void everyRealConfirmationFixtureIsAboutAJob(String file) {
+		assertThat(JobEvidence.score(EmailFixtures.load(file))).isGreaterThanOrEqualTo(JobEvidence.REQUIRED);
+	}
+
+	@Test
+	void universityAdmissionsIsStillNotAboutAJob() {
+		EmailMessage admissions = email("admissions@example.edu", "Thank you for Applying to Example University",
+				"We have your application for admission to Example University. Your student portal login and "
+						+ "first tuition bill will arrive by email this week.");
+
+		assertThat(JobEvidence.score(admissions)).isLessThan(JobEvidence.REQUIRED);
+	}
+
 	private static EmailMessage email(String from, String subject, String body) {
 		return new EmailMessage("<t@x>", from, null, subject, Instant.EPOCH, body);
 	}

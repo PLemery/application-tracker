@@ -365,6 +365,37 @@ class EmailProcessorTest {
 	}
 
 	@Test
+	void icimsConfirmationCreatesAnApplicationFromTheDisplayName() {
+		long u = user();
+		long email = store(u, "icims-position-of-confirmation.eml");
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+
+		ApplicationDetails d = applications.get(u, reload(u, email).getApplicationId());
+		assertThat(d.companyName()).isEqualTo("Northwind Traders, Inc");
+		assertThat(d.title()).isEqualTo("Intern, IT Platforms");
+		assertThat(d.status()).isEqualTo(APPLIED);
+	}
+
+	/** A confirmation naming the company but no job title is never given an invented title: it goes to review. */
+	@Test
+	void confirmationWithCompanyButNoTitleGoesToReview() {
+		long u = user();
+		long email = store(u, new EmailMessage("<no-title@greenhouse-mail.io>", "no-reply@us.greenhouse-mail.io",
+				null, "Thank you for applying to Contoso", Instant.parse("2026-12-02T10:00:00Z"),
+				"Thanks for applying to Contoso. Your application has been received and we will review it soon.",
+				false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getNote()).isEqualTo("No matching application");
+		assertThat(e.getExtractedCompany()).isEqualTo("Contoso");
+		assertThat(e.getExtractedTitle()).isNull();
+		assertThat(appCount(u)).isZero();
+	}
+
+	@Test
 	void recruiterFromCompanyAddressCreatesApplication() {
 		long u = user();
 		long email = store(u, "recruiter-direct-confirmation.eml");
