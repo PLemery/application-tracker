@@ -328,11 +328,22 @@ public class EmailFieldExtractor {
 			return null;
 		}
 		if (!company && (JOB_WORD_FIRST.matcher(value).find() || ARTICLE_FIRST.matcher(value).find()
-				|| !Character.isUpperCase(value.codePointAt(0)) && !Character.isDigit(value.codePointAt(0))
+				|| !startsLikeAName(value)
 				|| GENERIC_TAIL.matcher(value).find() || FILLER_TITLE.matcher(value).matches())) {
 			return null;
 		}
 		return value;
+	}
+
+	/** Starts with a capital or digit, or its first word holds a capital ("iOS Developer", "eCommerce Analyst"). */
+	private static boolean startsLikeAName(String value) {
+		int first = value.codePointAt(0);
+		if (Character.isUpperCase(first) || Character.isDigit(first)) {
+			return true;
+		}
+		int end = value.indexOf(' ');
+		String firstWord = end < 0 ? value : value.substring(0, end);
+		return firstWord.codePoints().anyMatch(Character::isUpperCase);
 	}
 
 	private static boolean isUnder(String host, List<String> domains) {

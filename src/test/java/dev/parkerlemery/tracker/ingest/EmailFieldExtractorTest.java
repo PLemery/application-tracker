@@ -265,6 +265,15 @@ class EmailFieldExtractorTest {
 		assertThat(extract("Application Success: Unfortunately", "Thanks.").title()).isNull();
 	}
 
+	@Test
+	void titleMayStartLowercaseWhenItsFirstWordHasACapital() {
+		assertThat(extract("Application Success: iOS Developer Intern", "Thanks.").title())
+			.isEqualTo("iOS Developer Intern");
+		assertThat(extract("Application Success: eCommerce Analyst", "Thanks.").title())
+			.isEqualTo("eCommerce Analyst");
+		assertThat(extract("Application Success: developer", "Thanks.").title()).isNull();
+	}
+
 	private EmailExtraction extract(String subject, String body) {
 		return extractor
 			.extract(new EmailMessage("<t@x>", "someone@example.com", null, subject, Instant.EPOCH, body));
