@@ -87,7 +87,7 @@ public class RuleClassifier implements EmailClassifier {
 			+ "|\\b(?:position|role|opening)s? (?:is|are|has been|have been) (?:now )?closed\\b"
 			+ "|\\bnot among (?:those|the (?:candidates|applicants)) (?:selected|chosen)\\b"
 			// A rejection inside a logistics-shaped reply ("Thanks for reaching out, we hired someone else").
-			+ "|\\bsomeone else\\b|\\b(?:position|role|opening)s? (?:was|were) (?:closed|filled)\\b"
+			+ "|\\b(?:go(?:ing)? with|went with|chose|chosen|selected|hired|offered (?:it|the (?:role|position|job)) to) someone else\\b|\\b(?:position|role|opening)s? (?:was|were) (?:closed|filled)\\b"
 			+ "|\\bmoved? forward with (?:another|other|a different)\\b|\\bhired (?:someone|another)\\b");
 
 	/**

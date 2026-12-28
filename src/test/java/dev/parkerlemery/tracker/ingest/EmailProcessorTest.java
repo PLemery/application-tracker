@@ -1060,6 +1060,22 @@ class EmailProcessorTest {
 	}
 
 	@Test
+	void someoneElseFromTheTeamIsNotARejectionSignal() {
+		long u = user();
+		long email = store(u, new EmailMessage("<someone-else@greenhouse-mail.io>", "no-reply@us.greenhouse-mail.io",
+				"Contoso Hiring Team", "Thank you from Contoso - Data Analyst application",
+				Instant.parse("2026-12-02T10:00:00Z"),
+				"Thank you for applying. Someone else from the team will reach out to schedule your phone screen.", false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+		InboundEmail e = reload(u, email);
+		assertThat(e.getRule()).doesNotEndWith("+reject-signal");
+		assertThat(e.getNote()).isEqualTo("Created application");
+		// The interview-invite rule (unchanged) reads "will reach out to schedule your phone screen" as a step.
+		assertThat(applications.get(u, e.getApplicationId()).status()).isEqualTo(INTERVIEW);
+	}
+
+	@Test
 	void requisitionIdsNeverReadAYearRangeAsAnId() {
 		assertThat(EmailProcessor.requisitionIds("Summer 2026-2027 internship")).isEmpty();
 		assertThat(EmailProcessor.requisitionIds("Req 2026-1234, R0003995")).containsExactly("2026-1234", "R0003995");
