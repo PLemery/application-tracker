@@ -1060,6 +1060,25 @@ class EmailProcessorTest {
 	}
 
 	@Test
+	void duplicateConfirmationWithPayOrBenefitsFooterStillLinks() {
+		for (String footer : List.of("At Contoso we offer competitive benefits.",
+				"The salary range for this role is $80k-$100k.",
+				"Learn more about our total rewards package.")) {
+			long u = user();
+			long app = track(u, "Contoso", "Data Analyst", APPLIED);
+			long email = store(u, new EmailMessage("<" + java.util.UUID.randomUUID() + "@greenhouse-mail.io>",
+					"no-reply@us.greenhouse-mail.io", "Contoso Hiring Team", "Thank you for applying to Contoso",
+					Instant.parse("2026-12-02T10:00:00Z"),
+					"Thank you for applying to the Data Analyst position at Contoso. We have received your application. "
+							+ footer,
+					false));
+
+			assertThat(processor.process(email)).as(footer).isEqualTo(InboundEmailState.LINKED);
+			assertThat(reload(u, email).getApplicationId()).as(footer).isEqualTo(app);
+		}
+	}
+
+	@Test
 	void someoneElseFromTheTeamIsNotARejectionSignal() {
 		long u = user();
 		long email = store(u, new EmailMessage("<someone-else@greenhouse-mail.io>", "no-reply@us.greenhouse-mail.io",

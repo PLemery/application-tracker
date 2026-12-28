@@ -333,7 +333,9 @@ public class EmailProcessor {
 			.orElseThrow()
 			.status();
 		if (current == to) {
-			if (to != ApplicationStatus.OFFER && OFFER_WORDING.matcher(RuleClassifier.text(message)).find()) {
+			// Only an interview-stage email can hide an offer ("discuss the verbal"); pay and benefits footers on
+			// duplicate confirmations or late rejections must still link.
+			if (to == ApplicationStatus.INTERVIEW && OFFER_WORDING.matcher(RuleClassifier.text(message)).find()) {
 				return new Outcome(InboundEmailState.PENDING_REVIEW, appId, null, NOTE_UNSURE);
 			}
 			return linked(appId, "Already " + to.label());
