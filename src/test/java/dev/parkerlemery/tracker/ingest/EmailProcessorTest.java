@@ -808,7 +808,7 @@ class EmailProcessorTest {
 	void unreadableMailFromATrackedEmployerIsNeverIgnored() {
 		for (String body : List.of("Hi Sam, thanks for chatting. We decided to go another way, but best of luck.",
 				"Sadly we won't be extending an offer.", "We'd like to bring you onsite next week.",
-				"Congratulations! Attached are the compensation details and start date.")) {
+				"Congratulations! Attached are the compensation details and start date.", "Can you do Thursday at 2?")) {
 			long u = user();
 			long app = track(u, "Contoso", "Data Analyst", APPLIED);
 			long email = store(u, new EmailMessage("<" + java.util.UUID.randomUUID() + "@contoso.com>",
@@ -892,50 +892,153 @@ class EmailProcessorTest {
 
 	// Follow-up: thread replies, a second requisition, "close second".
 
+	private static final String TEAMS_INVITE = """
+			________________________________________________________________________________
+			Microsoft Teams meeting
+			Join on your computer, mobile app or room device
+			Join: https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc
+			Meeting ID: 123 456 789 012
+			Passcode: a1b2c3
+			________________________________________________________________________________
+			""";
+
+	/** Fix round ruling: logistics from the matched employer's own address is linked; nothing else is. */
 	@Test
-	void schedulingReplyFromATrackedEmployerIsLinkedWithoutAStatusChange() {
-		long u = user();
-		long app = track(u, "Contoso", "Data Analyst", INTERVIEW);
-		for (String body : List.of("Thanks for reaching out, I will reach out to you on 23rd.", "Its Microsoft Teams",
-				"Can you do Thursday at 2?", "Thank You! I'll share the interview invite shortly.")) {
-			long email = store(u, new EmailMessage("<" + java.util.UUID.randomUUID() + "@contoso.com>",
-					"jordan@contoso.com", "Jordan Lee", "Re: Data Analyst", Instant.parse("2026-12-02T10:00:00Z"), body,
-					false));
-
-			assertThat(processor.process(email)).as(body).isEqualTo(InboundEmailState.LINKED);
-			InboundEmail e = reload(u, email);
-			assertThat(e.getApplicationId()).as(body).isEqualTo(app);
-			assertThat(e.getNote()).as(body).isEqualTo("Added to the application's emails");
-		}
-		assertThat(status(u, app)).isEqualTo(INTERVIEW);
-		assertThat(historySize(u, app)).isEqualTo(1);
-	}
-
-	@Test
-	void autoReplyFromATrackedEmployerIsLinked() {
-		long u = user();
-		long app = track(u, "Contoso", "Data Analyst", INTERVIEW);
-		long email = store(u, new EmailMessage("<ooo@contoso.com>", "jordan@contoso.com", "Jordan Lee",
-				"Automatic reply: Data Analyst", Instant.parse("2026-12-02T10:00:00Z"),
-				"I am currently out of the office with limited access to email and will respond when I return.", false));
-
-		assertThat(processor.process(email)).isEqualTo(InboundEmailState.LINKED);
-		assertThat(reload(u, email).getApplicationId()).isEqualTo(app);
-		assertThat(status(u, app)).isEqualTo(INTERVIEW);
-	}
-
-	@Test
-	void replyWithRejectionOrOfferWordingStillGoesToReview() {
-		for (String body : List.of("Sadly we won't be extending an offer.",
-				"Unfortunately the team chose someone else.")) {
+	void logisticsReplyFromATrackedEmployerIsLinkedWithoutAStatusChange() {
+		List<String[]> mails = List.of(
+				new String[] { "Re: Data Analyst", "Hello Thanks for reaching out, I will reach out to you on 23rd\n\n"
+						+ "From: Sam Lee <sam@example.com>\nSent: Monday, December 1, 2026 9:00 AM\nTo: Jordan Lee\n"
+						+ "Subject: Data Analyst\n\nHi Jordan, I wanted to follow up on the Data Analyst role and share a "
+						+ "few times that would suit me next week, any afternoon from Tuesday through Friday, or a short "
+						+ "call on Monday morning if that is easier for the team. Thanks again for your time, and I look "
+						+ "forward to hearing from you about the role and the team.\n\nOn Fri, Nov 28, 2026 at 9:00 AM "
+						+ "Jordan Lee <jordan@contoso.com> wrote:\n> Hi Sam, great to meet you." },
+				new String[] { "Re: Interview", "Its Microsoft Teams -- Shivali" },
+				new String[] { "Automatic reply: Data Analyst", "I am currently out of the office with limited access "
+						+ "to email and will respond when I return." },
+				new String[] { "Re: Data Analyst", "Thank You! I'll share the interview invite shortly." },
+				new String[] { "Sam Lee / Jordan Lee", TEAMS_INVITE },
+				new String[] { "Re: Today", "Hi Sam - I can connect at 3pm if that works for you today. Hope all is "
+						+ "well, safe travels." },
+				new String[] { "Re: Monday", "All good Sam - @Pat can you reschedule to 9am on Monday." });
+		for (String[] mail : mails) {
 			long u = user();
 			long app = track(u, "Contoso", "Data Analyst", INTERVIEW);
 			long email = store(u, new EmailMessage("<" + java.util.UUID.randomUUID() + "@contoso.com>",
+					"jordan@contoso.com", "Jordan Lee", mail[0], Instant.parse("2026-12-02T10:00:00Z"), mail[1], false));
+
+			assertThat(processor.process(email)).as(mail[1]).isEqualTo(InboundEmailState.LINKED);
+			InboundEmail e = reload(u, email);
+			assertThat(e.getApplicationId()).as(mail[1]).isEqualTo(app);
+			assertThat(e.getNote()).as(mail[1]).isEqualTo("Added to the application's emails");
+			assertThat(status(u, app)).as(mail[1]).isEqualTo(INTERVIEW);
+			assertThat(historySize(u, app)).as(mail[1]).isEqualTo(1);
+		}
+	}
+
+	@Test
+	void anythingButLogisticsFromATrackedEmployerIsNeverLinkedSilently() {
+		List<Object[]> mails = List.of(
+				new Object[] { "We're offering you the Data Analyst role!", INTERVIEW },
+				new Object[] { "Welcome aboard! Your first day is January 5", INTERVIEW },
+				new Object[] { "Can you do a technical interview Thursday?", APPLIED },
+				new Object[] { "You've been selected for the next stage", APPLIED },
+				new Object[] { "We're going in another direction.", INTERVIEW },
+				new Object[] { "we've chosen to go with someone whose experience is a closer fit", INTERVIEW },
+				new Object[] { "the team has decided to pause this role", INTERVIEW },
+				new Object[] { "This position is no longer available", INTERVIEW },
+				new Object[] { "Great news, you passed the phone screen!", APPLIED },
+				// An allowlisted phrase does not outweigh a veto.
+				new Object[] { "Are you available Thursday for an interview?", APPLIED },
+				new Object[] { "Sadly we won't be extending an offer.", INTERVIEW });
+		for (Object[] mail : mails) {
+			String body = (String) mail[0];
+			long u = user();
+			long app = track(u, "Contoso", "Data Analyst", (ApplicationStatus) mail[1]);
+			long email = store(u, new EmailMessage("<" + java.util.UUID.randomUUID() + "@contoso.com>",
 					"jordan@contoso.com", "Jordan Lee", "Hi", Instant.parse("2026-12-02T10:00:00Z"), body, false));
 
-			assertThat(processor.process(email)).as(body).isEqualTo(InboundEmailState.PENDING_REVIEW);
+			assertThat(processor.process(email)).as(body).isNotEqualTo(InboundEmailState.LINKED);
 			assertThat(reload(u, email).getApplicationId()).as(body).isEqualTo(app);
 		}
+	}
+
+	@Test
+	void logisticsMatchedOnlyByFreeTextOrSentInBulkIsNotLinked() {
+		long u = user();
+		track(u, "Contoso", "Data Analyst", INTERVIEW);
+		long friend = store(u, new EmailMessage("<friend@mail.gmail.com>", "alex@gmail.com", "Alex", "Hey",
+				Instant.parse("2026-12-02T10:00:00Z"), "how did the Contoso thing go?", false));
+		long bulk = store(u, new EmailMessage("<bulk@contoso.com>", "jordan@contoso.com", "Jordan Lee", "Re: Today",
+				Instant.parse("2026-12-02T10:00:00Z"), "Thanks for reaching out, I will reach out to you soon.", true));
+
+		assertThat(processor.process(friend)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(processor.process(bulk)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+	}
+
+	/** Live: a Teams invite whose subject names another role sat in review with its one candidate. */
+	@Test
+	void logisticsWithASingleCandidateIsLinked() {
+		long u = user();
+		long app = track(u, "Contoso", "Data Analyst", INTERVIEW);
+		long email = store(u, new EmailMessage("<teams@contoso.com>", "recruiter@contoso.com", "Contoso Recruiting",
+				"Interview with Sam Lee- AI Intern", Instant.parse("2026-12-02T10:00:00Z"), TEAMS_INVITE, false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.LINKED);
+		assertThat(reload(u, email).getApplicationId()).isEqualTo(app);
+	}
+
+	@Test
+	void requisitionIdsNeverReadAYearRangeAsAnId() {
+		assertThat(EmailProcessor.requisitionIds("Summer 2026-2027 internship")).isEmpty();
+		assertThat(EmailProcessor.requisitionIds("Req 2026-1234, R0003995")).containsExactly("2026-1234", "R0003995");
+	}
+
+	/** Ruling M2-R25. */
+	@Test
+	void confidentRejectionForAnUntrackedTitledJobCreatesItAtRejected() {
+		List<EmailMessage> mails = List.of(
+				new EmailMessage("<r25-a@myworkday.com>", "contoso@myworkday.com", "Contoso", "Update on your application",
+						Instant.parse("2026-12-02T10:00:00Z"),
+						"Thank you for your time and interest in the 00018341 Intern/Co-op - Information Technology "
+								+ "(Fall 2026) (Evergreen) (Open) at this time we are not moving forward with your "
+								+ "application for this role.",
+						false),
+				new EmailMessage("<r25-b@greenhouse-mail.io>", "no-reply@us.greenhouse-mail.io", "Contoso Weigh",
+						"Your application to Contoso Weigh", Instant.parse("2026-12-02T10:00:00Z"),
+						"Thank you for your interest in the Software or Computer Engineer Intern - Summer 2027 position "
+								+ "at Contoso Weigh. After careful review, we have decided to proceed with other "
+								+ "applicants who more closely fit our needs.",
+						false));
+		for (EmailMessage mail : mails) {
+			long u = user();
+			long email = store(u, mail);
+
+			assertThat(processor.process(email)).as(mail.messageId()).isEqualTo(InboundEmailState.AUTO_APPLIED);
+			InboundEmail e = reload(u, email);
+			assertThat(e.getNote()).isEqualTo("Created application");
+			ApplicationDetails created = applications.get(u, e.getApplicationId());
+			assertThat(created.status()).isEqualTo(REJECTED);
+			assertThat(created.appliedAt()).isNull();
+			assertThat(created.title()).isNotEqualTo(EmailMatcher.PLACEHOLDER_TITLE);
+			List<StatusChangeView> history = statuses.history(u, created.id());
+			assertThat(history).hasSize(1);
+			assertThat(history.getFirst().oldStatus()).isNull();
+			assertThat(history.getFirst().newStatus()).isEqualTo(REJECTED);
+		}
+	}
+
+	@Test
+	void companyOnlyRejectionForAnUntrackedJobStillGoesToReview() {
+		long u = user();
+		long email = store(u, new EmailMessage("<r25-c@contoso.com>", "careers@contoso.com", "Contoso Recruiting",
+				"Your application to Contoso", Instant.parse("2026-12-02T10:00:00Z"),
+				"Thank you for applying to Contoso. After careful review, we have decided to proceed with other "
+						+ "applicants for this position.",
+				false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
+		assertThat(appCount(u)).isZero();
 	}
 
 	@Test

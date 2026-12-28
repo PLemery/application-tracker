@@ -59,17 +59,58 @@ public class EmailProcessor {
 	static final String NOTE_THREAD_REPLY = "Added to the application's emails";
 
 	/**
-	 * Wording that keeps an unreadable reply from a matched employer in review rather than just linked: an offer, or
-	 * a decision or step no rule read ("we decided to go another way", "we'd like to bring you onsite").
+	 * The veto: wording that keeps an unreadable reply from a matched employer in review even when it looks like
+	 * logistics. An offer or start, or a decision or step no rule read ("we're going in another direction", "you've
+	 * been selected for the next stage", "the team has decided to pause this role").
 	 */
 	private static final java.util.regex.Pattern REPLY_NEEDS_REVIEW = java.util.regex.Pattern.compile(
-			"\\boffer(?:s|ed)?\\b|\\bcongratulations\\b|\\bcompensation\\b|\\bstart date\\b"
-					+ "|\\b(?:another|a different) way\\b|\\bon-?site\\b|\\b(?:next|final) round\\b",
+			"\\boffer\\w*\\b|\\bwelcome aboard\\b|\\bfirst day\\b|\\bjoin (?:the|our) team\\b|\\bbackground check\\b"
+					+ "|\\bsalary\\b|\\bcompensation\\b|\\bstart date\\b|\\bcongratulations\\b"
+					+ "|\\b(?:another|a different) (?:direction|way)\\b|\\bno longer (?:available|open)\\b"
+					+ "|\\bcancel+ed\\b|\\bon hold\\b|\\bpause[ds]? (?:this|the)\\b|\\bwent with\\b"
+					+ "|\\bchosen (?:to go with|another|someone)\\b|\\bcloser fit\\b|\\bhire[ds]? internally\\b"
+					+ "|\\brequisition (?:has been|was) closed\\b|\\bnext (?:stage|step)s?\\b|\\bselected\\b|\\bpassed\\b"
+					+ "|\\bon-?site\\b|\\b(?:next|final) round\\b",
 			java.util.regex.Pattern.CASE_INSENSITIVE);
+
+	/** Also a veto while the application is before {@code INTERVIEW}: the email may be the invitation. */
+	private static final java.util.regex.Pattern INTERVIEW_WORD = java.util.regex.Pattern.compile("\\binterview\\w*",
+			java.util.regex.Pattern.CASE_INSENSITIVE);
+
+	private static final Set<ApplicationStatus> BEFORE_INTERVIEW = EnumSet.of(ApplicationStatus.SAVED,
+			ApplicationStatus.APPLIED, ApplicationStatus.OA);
+
+	private static final java.util.regex.Pattern AUTO_REPLY_SUBJECT = java.util.regex.Pattern.compile(
+			"\\A\\s*(?:automatic reply|auto(?:matic)?[- ]?reply|out of (?:the )?office)\\b",
+			java.util.regex.Pattern.CASE_INSENSITIVE);
+
+	private static final java.util.regex.Pattern AUTO_REPLY_BODY = java.util.regex.Pattern.compile(
+			"\\bout of the office\\b|\\blimited access to (?:my )?e-?mail\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+	private static final java.util.regex.Pattern MEETING_INVITE = java.util.regex.Pattern.compile(
+			"\\bMicrosoft Teams meeting\\b|^\\s*Join:|\\bMeeting ID\\b|zoom\\.us/j/|meet\\.google\\.com",
+			java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.MULTILINE);
+
+	/** A short reply about scheduling or an acknowledgement. */
+	private static final java.util.regex.Pattern SCHEDULING_PHRASE = java.util.regex.Pattern.compile(
+			"\\bworks for you\\b|\\breschedul\\w*|\\bI can (?:call|connect|meet)\\b|\\bconnect at\\b|\\bavailab(?:le|ility)\\b"
+					+ "|\\bthanks for reaching out\\b|\\bI will reach out\\b"
+					+ "|\\bI(?:'|’)?ll (?:share|send)\\b[^.!?\\n]{0,60}\\b(?:shortly|soon)\\b"
+					+ "|\\bit(?:'|’)?s (?:microsoft )?teams\\b|\\bsafe travels\\b",
+			java.util.regex.Pattern.CASE_INSENSITIVE);
+
+	/** Where quoted history or a signature starts: "From: … Sent:", "On … wrote:", "> …", "--", "Best,". */
+	private static final java.util.regex.Pattern QUOTE_OR_SIGNATURE = java.util.regex.Pattern.compile(
+			"^\\s*From:[^\\n]*\\n(?:[^\\n]*\\n){0,3}?\\s*Sent:|^\\s*On [^\\n]{1,200}wrote:|^\\s*>|^\\s*--\\s*$"
+					+ "|^\\s*(?:best|regards|best regards|kind regards|thanks|thank you|cheers|sincerely)[ ,!.]*$",
+			java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.MULTILINE);
+
+	/** A scheduling reply's own text, without quoted history or signature, must be shorter than this. */
+	static final int SHORT_REPLY_CHARS = 400;
 
 	/** Requisition ids: "R0003995", "JR12345", "REQ-1234", "2026-1234". */
 	private static final java.util.regex.Pattern REQUISITION_ID = java.util.regex.Pattern
-		.compile("\\b(?:R\\d{6,}|JR\\d{5,}|(?i:req)-?\\d{4,}|20\\d{2}-\\d{3,5})\\b");
+		.compile("\\b(?:R\\d{6,}|JR\\d{5,}|(?i:req)-?\\d{4,}|20\\d{2}-(?!20\\d{2}\\b)\\d{3,5})\\b");
 
 	/** Statuses whose email, for a job not yet tracked, creates its application (rulings M2-R21, M2-R22). */
 	private static final Set<ApplicationStatus> CREATING = EnumSet.of(ApplicationStatus.APPLIED, ApplicationStatus.OA,
@@ -231,12 +272,15 @@ public class EmailProcessor {
 				&& JobEvidence.score(message, trustedSender) == 0 && !RuleClassifier.hasRejectionSignal(message)) {
 			return new Outcome(InboundEmailState.IGNORED, null, null, NOTE_NOT_ABOUT_A_JOB);
 		}
-		// A thread reply ("Its Microsoft Teams", an out-of-office) from the one employer it matches is just linked,
-		// unless it might hold a decision or an offer.
-		if (classification.status() == DetectedStatus.UNKNOWN && match.kind() == MatchResult.Kind.MATCHED
-				&& !RuleClassifier.hasRejectionSignal(message)
-				&& !REPLY_NEEDS_REVIEW.matcher(RuleClassifier.text(message)).find()) {
-			return linked(match.applicationId(), NOTE_THREAD_REPLY);
+		// Logistics from the one employer it is about ("Its Microsoft Teams", an out-of-office, a Teams invite) is
+		// just linked; anything else unreadable stays review work.
+		Long single = match.kind() == MatchResult.Kind.MATCHED ? match.applicationId()
+				: match.kind() == MatchResult.Kind.AMBIGUOUS && match.candidateIds().size() == 1
+						? match.candidateIds().getFirst() : null;
+		if (classification.status() == DetectedStatus.UNKNOWN && single != null && !message.bulk()
+				&& matcher.namedBySender(message, extraction, single, candidates)
+				&& isLogistics(message) && !logisticsVeto(message, candidate(single, candidates).status())) {
+			return linked(single, NOTE_THREAD_REPLY);
 		}
 		Optional<ApplicationStatus> target = classification.status().toStatus();
 		if (target.isEmpty() || classification.confidence() < THRESHOLD) {
@@ -326,6 +370,25 @@ public class EmailProcessor {
 				? title + " (" + emailIds.iterator().next() + ")" : title);
 	}
 
+	/** An auto-reply, a meeting invite, or a short scheduling or acknowledgement reply. */
+	static boolean isLogistics(EmailMessage message) {
+		String body = message.bodyText() == null ? "" : message.bodyText();
+		if (AUTO_REPLY_SUBJECT.matcher(message.subject() == null ? "" : message.subject()).find()
+				|| AUTO_REPLY_BODY.matcher(body).find() || MEETING_INVITE.matcher(body).find()) {
+			return true;
+		}
+		java.util.regex.Matcher cut = QUOTE_OR_SIGNATURE.matcher(body);
+		String own = (cut.find() ? body.substring(0, cut.start()) : body).strip();
+		return own.length() < SHORT_REPLY_CHARS && SCHEDULING_PHRASE.matcher(own).find();
+	}
+
+	/** Rejection wording, an offer or an undecoded step; or any interview word while the application is before one. */
+	private static boolean logisticsVeto(EmailMessage message, ApplicationStatus current) {
+		String text = RuleClassifier.text(message);
+		return RuleClassifier.hasRejectionSignal(message) || REPLY_NEEDS_REVIEW.matcher(text).find()
+				|| BEFORE_INTERVIEW.contains(current) && INTERVIEW_WORD.matcher(text).find();
+	}
+
 	/** The requisition ids in {@code text}, upper-cased and without a hyphen after "REQ", in order. */
 	static Set<String> requisitionIds(String text) {
 		Set<String> ids = new java.util.LinkedHashSet<>();
@@ -360,8 +423,9 @@ public class EmailProcessor {
 	/**
 	 * Rows 9 and 10. A confirmation, assessment or interview for a job not yet tracked creates its application at
 	 * that status with the extracted title (ruling M2-R22, amended: an assessment or interview needs a real title). A
-	 * confirmation naming the company but no role gets the {@link EmailMatcher#PLACEHOLDER_TITLE} (ruling M2-R21). A rejection or offer never creates one. A trusted sender
-	 * adds job evidence; it never changes the confidence threshold.
+	 * confirmation naming the company but no role gets the {@link EmailMatcher#PLACEHOLDER_TITLE} (ruling M2-R21). An offer never creates one. A trusted sender
+	 * adds job evidence; it never changes the confidence threshold. A confident rejection naming the company and a
+	 * real title creates its application at REJECTED (ruling M2-R25); a company-only one goes to review.
 	 */
 	private Outcome unmatched(long userId, InboundEmail email, EmailMessage message, ApplicationStatus to,
 			EmailExtraction extraction, boolean trustedSender) {
@@ -370,7 +434,10 @@ public class EmailProcessor {
 		String title = extraction.confidence() >= THRESHOLD ? extraction.title()
 				: to == ApplicationStatus.APPLIED && extraction.company() != null && extraction.title() == null
 						? EmailMatcher.PLACEHOLDER_TITLE : null;
-		if (CREATING.contains(to) && title != null && aboutAJob) {
+		// Ruling M2-R25: a confident rejection naming the company and a real role records the job, already rejected.
+		boolean rejectionOfARole = to == ApplicationStatus.REJECTED && extraction.confidence() >= THRESHOLD
+				&& extraction.title() != null && !EmailMatcher.isPlaceholder(extraction.title());
+		if ((CREATING.contains(to) && title != null || rejectionOfARole) && aboutAJob) {
 			CreateApplicationCommand cmd = new CreateApplicationCommand(extraction.company(), title, null,
 					null, foundVia(email.getFromAddress()), null, null, null, null, null, null, null,
 					to, email.getReceivedAt());

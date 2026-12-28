@@ -243,9 +243,12 @@ public class EmailFieldExtractor {
 			"\\b(?:talent\\s+community|talent\\s+network|network|volunteers?|scholarships?|programs?)$",
 			Pattern.CASE_INSENSITIVE);
 
-	/** Workday: "Thank you for your interest in the Software Engineering Intern position." (no company named). */
+	/**
+	 * Workday: "Thank you for your interest in the Software Engineering Intern position." (no company named), or a
+	 * rejection's run-on "…interest in the 00018341 Intern/Co-op - IT (Fall 2026) at this time we are not…".
+	 */
 	private static final Pattern WORKDAY_INTEREST_TITLE = compile(
-			"\\binterest in the (?<title>[^\\n.!?:]{1,200}?) (?:position|role)\\b");
+			"\\binterest in the (?<title>[^\\n.!?:]{1,200}?)(?: (?:position|role)\\b|,?\\h+at this time\\b)");
 
 	/** Trademark signs: "Contoso®". */
 	private static final Pattern MARKS = Pattern.compile("[®™©]");
