@@ -85,7 +85,10 @@ public class RuleClassifier implements EmailClassifier {
 			// "you were a close second" (follow-up case 3), never "we will close second-round interviews".
 			+ "|\\b(?:a|the|were|was|are) close second\\b(?![-\\w])"
 			+ "|\\b(?:position|role|opening)s? (?:is|are|has been|have been) (?:now )?closed\\b"
-			+ "|\\bnot among (?:those|the (?:candidates|applicants)) (?:selected|chosen)\\b");
+			+ "|\\bnot among (?:those|the (?:candidates|applicants)) (?:selected|chosen)\\b"
+			// A rejection inside a logistics-shaped reply ("Thanks for reaching out, we hired someone else").
+			+ "|\\bsomeone else\\b|\\b(?:position|role|opening)s? (?:was|were) (?:closed|filled)\\b"
+			+ "|\\bmoved? forward with (?:another|other|a different)\\b|\\bhired (?:someone|another)\\b");
 
 	/**
 	 * Rejection vocabulary too, except in stock job-alert wording ("apply now and stand out from other applicants"):
@@ -164,8 +167,10 @@ public class RuleClassifier implements EmailClassifier {
 					// Owner's live misses: "we've decided not to move forward at this time", "you are not among those
 					// selected for further consideration", "your applications will not be progressing further".
 					phrase("\\bdecided not to (?:move forward|progress|advance)\\b", null, PENDING_CONDITION),
-					phrase("\\bnot among (?:those|the (?:candidates|applicants)) (?:selected|chosen)\\b"),
-					phrase("\\b(?:will not|won't) be (?:progressing|progressed)\\b", null, PENDING_CONDITION),
+					// Second person only: "Applications that will not be progressed are notified…" is boilerplate.
+					phrase("\\byou (?:are|were) not among (?:those|the (?:candidates|applicants)) (?:selected|chosen)\\b(?![^.!?\\n]{0,30}\\byet\\b)"),
+					phrase("\\b(?:you|your (?:application|candidacy)s?) (?:will not|won't) be progress(?:ing|ed)\\b", null,
+							PENDING_CONDITION),
 					phrase("\\b(?:selected|chosen|hired|offered the (?:position|role) to) (?:another|a different) (?:candidate|applicant)\\b"),
 					phrase("\\bextended (?:an|the|our) offer to (?:another|a different) (?:candidate|applicant)\\b"),
 					phrase("\\bpursue (?:other )?candidates whose\\b"),

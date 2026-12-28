@@ -66,11 +66,21 @@ public class EmailProcessor {
 	private static final java.util.regex.Pattern REPLY_NEEDS_REVIEW = java.util.regex.Pattern.compile(
 			"\\boffer\\w*\\b|\\bwelcome aboard\\b|\\bfirst day\\b|\\bjoin (?:the|our) team\\b|\\bbackground check\\b"
 					+ "|\\bsalary\\b|\\bcompensation\\b|\\bstart date\\b|\\bcongratulations\\b"
-					+ "|\\b(?:another|a different) (?:direction|way)\\b|\\bno longer (?:available|open)\\b"
+					+ "|\\baboard\\b|\\bpaperwork\\b|\\bverbal\\b|\\bpackage\\b|\\b(?:another|a different) (?:direction|way)\\b|\\bno longer (?:available|open)\\b"
 					+ "|\\bcancel+ed\\b|\\bon hold\\b|\\bpause[ds]? (?:this|the)\\b|\\bwent with\\b"
 					+ "|\\bchosen (?:to go with|another|someone)\\b|\\bcloser fit\\b|\\bhire[ds]? internally\\b"
 					+ "|\\brequisition (?:has been|was) closed\\b|\\bnext (?:stage|step)s?\\b|\\bselected\\b|\\bpassed\\b"
 					+ "|\\bon-?site\\b|\\b(?:next|final) round\\b",
+			java.util.regex.Pattern.CASE_INSENSITIVE);
+
+	/**
+	 * Offer wording (the veto's first part): an email already at its status that also holds it ("what's your
+	 * availability for a call to discuss the verbal?" read as an interview) may be the offer, so it is not just linked.
+	 */
+	private static final java.util.regex.Pattern OFFER_WORDING = java.util.regex.Pattern.compile(
+			"\\boffer\\w*\\b|\\bwelcome aboard\\b|\\bfirst day\\b|\\bjoin (?:the|our) team\\b|\\bbackground check\\b"
+					+ "|\\bsalary\\b|\\bcompensation\\b|\\bstart date\\b|\\bcongratulations\\b"
+					+ "|\\baboard\\b|\\bpaperwork\\b|\\bverbal\\b|\\bpackage\\b",
 			java.util.regex.Pattern.CASE_INSENSITIVE);
 
 	/** Also a veto while the application is before {@code INTERVIEW}: the email may be the invitation. */
@@ -130,6 +140,11 @@ public class EmailProcessor {
 	/** "your application", "your job application", "your candidacy". */
 	private static final java.util.regex.Pattern YOUR_APPLICATION = java.util.regex.Pattern
 		.compile("\\byour\\s+(?:job\\s+)?(?:application|candidacy)\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+	/** The second-person rejection forms of the strong rules: "you are not among those selected", "you will not be progressed". */
+	private static final java.util.regex.Pattern SECOND_PERSON_REJECTION = java.util.regex.Pattern.compile(
+			"\\byou (?:are|were) not among\\b|\\b(?:you|your (?:application|candidacy)s?) (?:will not|won't) be progress",
+			java.util.regex.Pattern.CASE_INSENSITIVE);
 
 	private final InboundEmailRepository emails;
 
@@ -296,7 +311,7 @@ public class EmailProcessor {
 					yield unmatched(userId, email, message, to, new EmailExtraction(company, newTitle.get(), THRESHOLD),
 							trustedSender);
 				}
-				Outcome outcome = matched(userId, email, match.applicationId(), to, candidates);
+				Outcome outcome = matched(userId, email, message, match.applicationId(), to, candidates);
 				// Only an email that was acted on names the role; one held for review might be about another.
 				if (outcome.state() == InboundEmailState.LINKED || outcome.state() == InboundEmailState.AUTO_APPLIED) {
 					fillPlaceholderTitle(userId, match.applicationId(), extraction, candidates);
@@ -310,7 +325,7 @@ public class EmailProcessor {
 	}
 
 	/** Rows 3 to 7. */
-	private Outcome matched(long userId, InboundEmail email, long appId, ApplicationStatus to,
+	private Outcome matched(long userId, InboundEmail email, EmailMessage message, long appId, ApplicationStatus to,
 			List<MatchCandidate> candidates) {
 		ApplicationStatus current = candidates.stream()
 			.filter(c -> c.applicationId() == appId)
@@ -318,6 +333,9 @@ public class EmailProcessor {
 			.orElseThrow()
 			.status();
 		if (current == to) {
+			if (to != ApplicationStatus.OFFER && OFFER_WORDING.matcher(RuleClassifier.text(message)).find()) {
+				return new Outcome(InboundEmailState.PENDING_REVIEW, appId, null, NOTE_UNSURE);
+			}
 			return linked(appId, "Already " + to.label());
 		}
 		if (to == ApplicationStatus.APPLIED && PAST_APPLIED.contains(current)) {
@@ -435,7 +453,10 @@ public class EmailProcessor {
 				: to == ApplicationStatus.APPLIED && extraction.company() != null && extraction.title() == null
 						? EmailMatcher.PLACEHOLDER_TITLE : null;
 		// Ruling M2-R25: a confident rejection naming the company and a real role records the job, already rejected.
-		boolean rejectionOfARole = to == ApplicationStatus.REJECTED && extraction.confidence() >= THRESHOLD
+		// Never from bulk mail, and only about the reader's own application: an alert's "we decided not to move
+		// forward with the old posting" is not a rejection of anything tracked.
+		boolean rejectionOfARole = to == ApplicationStatus.REJECTED && !message.bulk() && aboutOwnApplication(message)
+				&& extraction.confidence() >= THRESHOLD
 				&& extraction.title() != null && !EmailMatcher.isPlaceholder(extraction.title());
 		if ((CREATING.contains(to) && title != null || rejectionOfARole) && aboutAJob) {
 			CreateApplicationCommand cmd = new CreateApplicationCommand(extraction.company(), title, null,
@@ -445,6 +466,11 @@ public class EmailProcessor {
 			return new Outcome(InboundEmailState.AUTO_APPLIED, appId, null, NOTE_CREATED);
 		}
 		return new Outcome(InboundEmailState.PENDING_REVIEW, null, null, aboutAJob ? NOTE_NO_MATCH : NOTE_NOT_A_JOB);
+	}
+
+	/** {@link #aboutAnApplication}, or a second-person rejection ("you were not among those selected"). */
+	private static boolean aboutOwnApplication(EmailMessage message) {
+		return aboutAnApplication(message) || SECOND_PERSON_REJECTION.matcher(RuleClassifier.text(message)).find();
 	}
 
 	/** Whether the email speaks of the reader's own application or candidacy. */

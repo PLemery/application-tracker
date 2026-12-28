@@ -988,6 +988,77 @@ class EmailProcessorTest {
 		assertThat(reload(u, email).getApplicationId()).isEqualTo(app);
 	}
 
+	// Fix round 2.
+
+	@Test
+	void rejectionBoilerplateWithoutASecondPersonSubjectNeverRejects() {
+		for (String body : List.of(
+				"Thank you for applying to Contoso. We have received your application. Applications that will not be "
+						+ "progressed are notified within 30 days.",
+				"Thank you for applying to Contoso. Unsuccessful candidates who will not be progressed will be informed.",
+				"Please note that we will not be progressing applications until January.",
+				"Thank you for applying to Contoso. You are not among those selected to be contacted yet; we review in "
+						+ "batches.",
+				"Not among those selected? You'll hear from us either way.")) {
+			long u = user();
+			long app = track(u, "Contoso", "Data Analyst", APPLIED);
+			long email = store(u, new EmailMessage("<" + java.util.UUID.randomUUID() + "@contoso.com>",
+					"jordan@contoso.com", "Jordan Lee", "Your application", Instant.parse("2026-12-02T10:00:00Z"), body,
+					false));
+
+			processor.process(email);
+
+			assertThat(reload(u, email).getDetectedStatus()).as(body).isNotEqualTo(DetectedStatus.REJECTED);
+			assertThat(status(u, app)).as(body).isEqualTo(APPLIED);
+		}
+	}
+
+	@Test
+	void bulkRejectionWordingNeverCreatesARejectedApplication() {
+		List<EmailMessage> mails = List.of(
+				new EmailMessage("<n2-a@linkedin.com>", "jobs-noreply@linkedin.com", "LinkedIn Job Alerts",
+						"Data Analyst at Contoso", Instant.parse("2026-12-02T10:00:00Z"),
+						"Thank you for your interest in the Data Analyst position at Contoso. We decided not to move "
+								+ "forward with the old posting, so apply to the new one now!",
+						true),
+				new EmailMessage("<n2-b@contoso.com>", "careers@contoso.com", "Contoso Careers",
+						"Contoso Careers Newsletter", Instant.parse("2026-12-02T10:00:00Z"),
+						"Thanks for your interest in the Data Analyst position at Contoso. That role will not be "
+								+ "progressing this year, but browse our other openings at Contoso.",
+						true),
+				new EmailMessage("<n2-c@joinhandshake.com>", "notifications@joinhandshake.com", "Handshake",
+						"Contoso Fellowship update", Instant.parse("2026-12-02T10:00:00Z"),
+						"Thank you for your interest in the Data Analyst Fellow position at Contoso. Students who were "
+								+ "not among those selected for the fall cohort can reapply.",
+						true));
+		for (EmailMessage mail : mails) {
+			long u = user();
+			processor.process(store(u, mail));
+
+			assertThat(appCount(u)).as(mail.messageId()).isZero();
+		}
+	}
+
+	@Test
+	void rejectionOrOfferInsideALogisticsShapedReplyIsNeverLinked() {
+		for (String body : List.of("Thanks for reaching out, the hiring team has decided to go with someone else.",
+				"Thanks for reaching out, we hired someone else.",
+				"Thanks for reaching out, we've moved forward with another person.",
+				"Thanks for reaching out - the role was closed last week.",
+				"Thanks for reaching out, we would love to have you aboard! I'll send the paperwork shortly.",
+				"Can we reschedule your call with the VP to talk about your package?",
+				"Thanks for reaching out — what's your availability for a call to discuss the verbal?")) {
+			long u = user();
+			long app = track(u, "Contoso", "Data Analyst", INTERVIEW);
+			long email = store(u, new EmailMessage("<" + java.util.UUID.randomUUID() + "@contoso.com>",
+					"jordan@contoso.com", "Jordan Lee", "Re: Data Analyst", Instant.parse("2026-12-02T10:00:00Z"), body,
+					false));
+
+			assertThat(processor.process(email)).as(body).isNotEqualTo(InboundEmailState.LINKED);
+			assertThat(reload(u, email).getApplicationId()).as(body).isEqualTo(app);
+		}
+	}
+
 	@Test
 	void requisitionIdsNeverReadAYearRangeAsAnId() {
 		assertThat(EmailProcessor.requisitionIds("Summer 2026-2027 internship")).isEmpty();
