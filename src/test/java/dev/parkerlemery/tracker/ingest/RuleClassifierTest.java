@@ -3,6 +3,7 @@ package dev.parkerlemery.tracker.ingest;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -1019,6 +1020,41 @@ class RuleClassifierTest {
 				"x@acme.example", null, "Weekend", java.time.Instant.parse("2026-12-02T10:00:00Z"),
 				"Hi, are you free on Saturday?", false)))
 			.isFalse();
+	}
+
+
+	@Test
+	void closeSecondIsARejectionButAnotherRoleAloneIsNot() {
+		assertThat(classify("Update", "We got really good feedback on you, but unfortunately you were close second but "
+				+ "there is another role we would like to consider you for.").status())
+			.isEqualTo(DetectedStatus.REJECTED);
+		assertThat(classify("Update", "There is another role we would like to consider you for.").status())
+			.isNotEqualTo(DetectedStatus.REJECTED);
+	}
+
+	@Test
+	void ownerLiveMissesAreConfidentRejections() {
+		for (String[] mail : List.of(
+				new String[] { "Update", "After reviewing your application, we've decided not to move forward at this time." },
+				new String[] { "Contoso | Application Update | R26560 2027 Summer Internship - Software Engineering",
+						"Dear Sam, we regret to inform you that you are not among those selected for further "
+								+ "consideration. However, we do encourage you to apply to other openings at Contoso." },
+				new String[] { "Update", "These positions are now closed, so your applications will not be progressing further." })) {
+			Classification result = classify(mail[0], mail[1]);
+			assertThat(result.status()).as(mail[1]).isEqualTo(DetectedStatus.REJECTED);
+			assertThat(result.confidence()).as(mail[1]).isGreaterThanOrEqualTo(RuleClassifier.CONFIDENT);
+		}
+	}
+
+	@Test
+	void rejectionSignalCoversClosedPositionsButNotSecondRoundInterviews() {
+		assertThat(RuleClassifier.hasRejectionSignal(new EmailMessage("<c@m>", "x@acme.example", null, "Update",
+				Instant.EPOCH, "These positions are now closed.", false))).isTrue();
+		assertThat(RuleClassifier.hasRejectionSignal(new EmailMessage("<d@m>", "x@acme.example", null, "Update",
+				Instant.EPOCH, "You were not among those chosen for this role.", false)))
+			.isTrue();
+		assertThat(RuleClassifier.hasRejectionSignal(new EmailMessage("<e@m>", "x@acme.example", null, "Schedule",
+				Instant.EPOCH, "Reminder: we will close second-round interviews Friday.", false))).isFalse();
 	}
 
 }

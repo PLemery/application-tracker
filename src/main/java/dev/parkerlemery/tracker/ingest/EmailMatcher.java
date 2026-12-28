@@ -151,6 +151,31 @@ public class EmailMatcher {
 				+ words + "(?![\\p{Alnum}]))", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(text).find();
 	}
 
+	/**
+	 * Whether the email's sender address or display name (not its subject or body) names this application's company:
+	 * the two strongest levels of {@link #match}.
+	 */
+	public boolean namedBySender(EmailMessage email, EmailExtraction extraction, long applicationId,
+			List<MatchCandidate> candidates) {
+		EmailExtraction found = extraction == null ? EmailExtraction.NONE : extraction;
+		String key = candidates.stream()
+			.filter(c -> c.applicationId() == applicationId)
+			.map(c -> Names.companyKey(c.companyName()))
+			.findFirst()
+			.orElse("");
+		if (key.isEmpty()) {
+			return false;
+		}
+		List<MatchCandidate> apps = candidates.stream().filter(c -> Names.companyKey(c.companyName()).equals(key)).toList();
+		Optional<String> senderKey = Names.senderCompanyKey(email.fromAddress());
+		if (senderKey.isPresent() && matchesSender(senderKey.get(), key, apps)) {
+			return true;
+		}
+		Optional<String> siteKey = Names.isJobSiteSender(email.fromAddress()) ? Names.siteKey(email.fromAddress())
+				: Optional.empty();
+		return !siteKey.equals(Optional.of(key)) && named(email.fromName(), key, apps, found, true);
+	}
+
 	/** Whether the application's title sits strictly inside the email's (the email's has more words). */
 	private static boolean isStrictlyInside(String appTitle, String emailTitle) {
 		return Names.titlesMatch(appTitle, emailTitle) && !Names.titlesEqual(appTitle, emailTitle)

@@ -81,7 +81,14 @@ public class RuleClassifier implements EmailClassifier {
 			+ "|\\bdecided not to\\b|\\b(?:will not|won't) be (?:moving|proceeding|advancing|continuing)\\b"
 			// Ruling M2-R20.
 			+ "|\\bdifferent direction\\b|\\bextended an offer to (?:another|a different) (?:candidate|applicant)\\b"
-			+ "|\\bselected other candidates\\b|\\boffered the (?:position|role|job) to someone else\\b");
+			+ "|\\bselected other candidates\\b|\\boffered the (?:position|role|job) to someone else\\b"
+			// "you were a close second" (follow-up case 3), never "we will close second-round interviews".
+			+ "|\\b(?:a|the|were|was|are) close second\\b(?![-\\w])"
+			+ "|\\b(?:position|role|opening)s? (?:is|are|has been|have been) (?:now )?closed\\b"
+			+ "|\\bnot among (?:those|the (?:candidates|applicants)) (?:selected|chosen)\\b"
+			// A rejection inside a logistics-shaped reply ("Thanks for reaching out, we hired someone else").
+			+ "|\\b(?:go(?:ing)? with|went with|chose|chosen|selected|hired|offered (?:it|the (?:role|position|job)) to) someone else\\b|\\b(?:position|role|opening)s? (?:was|were) (?:closed|filled)\\b"
+			+ "|\\bmoved? forward with (?:another|other|a different)\\b|\\bhired (?:someone|another)\\b");
 
 	/**
 	 * Rejection vocabulary too, except in stock job-alert wording ("apply now and stand out from other applicants"):
@@ -157,6 +164,13 @@ public class RuleClassifier implements EmailClassifier {
 							null),
 					phrase("\\b(?:you|your (?:application|candidacy|profile)) (?:(?:have|has|were|was|are) )?not (?:been )?(?:selected|chosen)\\b"),
 					phrase("decided not to proceed"),
+					// Owner's live misses: "we've decided not to move forward at this time", "you are not among those
+					// selected for further consideration", "your applications will not be progressing further".
+					phrase("\\bdecided not to (?:move forward|progress|advance)\\b", null, PENDING_CONDITION),
+					// Second person only: "Applications that will not be progressed are notified…" is boilerplate.
+					phrase("\\byou (?:are|were) not among (?:those|the (?:candidates|applicants)) (?:selected|chosen)\\b(?![^.!?\\n]{0,30}\\byet\\b)"),
+					phrase("\\b(?:you|your (?:application|candidacy)s?) (?:will not|won't) be progress(?:ing|ed)\\b", null,
+							PENDING_CONDITION),
 					phrase("\\b(?:selected|chosen|hired|offered the (?:position|role) to) (?:another|a different) (?:candidate|applicant)\\b"),
 					phrase("\\bextended (?:an|the|our) offer to (?:another|a different) (?:candidate|applicant)\\b"),
 					phrase("\\bpursue (?:other )?candidates whose\\b"),
@@ -164,7 +178,9 @@ public class RuleClassifier implements EmailClassifier {
 					phrase("\\b(?:other|another) (?:candidates?|applicants?) (?:who|that|whose)(?: [\\w-]+){0,3}? (?:more closely|most closely|better|more) (?:match|matches|fit|fits|align|aligns|meet|meets)\\b"))),
 			new Rule("reject-weak", DetectedStatus.REJECTED, 0.80, Guard.REJECTION,
 					"\\bunfortunately\\b(?=[\\s\\S]{0,200}?\\b(?:application|candidacy)\\b)",
-					"(?<=\\b(?:application|candidacy)\\b[\\s\\S]{0,200})\\bunfortunately\\b"),
+					"(?<=\\b(?:application|candidacy)\\b[\\s\\S]{0,200})\\bunfortunately\\b",
+					// "…but you were a close second": soft, since it often comes with another role (follow-up case 3).
+					"\\b(?:you were|you're|you are) (?:a |the )?close second\\b(?![-\\w])"),
 			new Rule("offer", DetectedStatus.OFFER, 0.95, Guard.OFFER,
 					// "Pleased to offer you" needs an employment object: not "an interview", "the opportunity to…" or
 					// "a place in our talent community". Up to three words (a title) may come between, none of them a
