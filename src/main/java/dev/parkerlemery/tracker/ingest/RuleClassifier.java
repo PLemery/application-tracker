@@ -81,7 +81,9 @@ public class RuleClassifier implements EmailClassifier {
 			+ "|\\bdecided not to\\b|\\b(?:will not|won't) be (?:moving|proceeding|advancing|continuing)\\b"
 			// Ruling M2-R20.
 			+ "|\\bdifferent direction\\b|\\bextended an offer to (?:another|a different) (?:candidate|applicant)\\b"
-			+ "|\\bselected other candidates\\b|\\boffered the (?:position|role|job) to someone else\\b");
+			+ "|\\bselected other candidates\\b|\\boffered the (?:position|role|job) to someone else\\b"
+			// "you were a close second" (follow-up case 3).
+			+ "|\\bclose second\\b");
 
 	/**
 	 * Rejection vocabulary too, except in stock job-alert wording ("apply now and stand out from other applicants"):
@@ -164,7 +166,9 @@ public class RuleClassifier implements EmailClassifier {
 					phrase("\\b(?:other|another) (?:candidates?|applicants?) (?:who|that|whose)(?: [\\w-]+){0,3}? (?:more closely|most closely|better|more) (?:match|matches|fit|fits|align|aligns|meet|meets)\\b"))),
 			new Rule("reject-weak", DetectedStatus.REJECTED, 0.80, Guard.REJECTION,
 					"\\bunfortunately\\b(?=[\\s\\S]{0,200}?\\b(?:application|candidacy)\\b)",
-					"(?<=\\b(?:application|candidacy)\\b[\\s\\S]{0,200})\\bunfortunately\\b"),
+					"(?<=\\b(?:application|candidacy)\\b[\\s\\S]{0,200})\\bunfortunately\\b",
+					// "…but you were a close second": soft, since it often comes with another role (follow-up case 3).
+					"\\b(?:you were|you're|you are) (?:a |the )?close second\\b"),
 			new Rule("offer", DetectedStatus.OFFER, 0.95, Guard.OFFER,
 					// "Pleased to offer you" needs an employment object: not "an interview", "the opportunity to…" or
 					// "a place in our talent community". Up to three words (a title) may come between, none of them a

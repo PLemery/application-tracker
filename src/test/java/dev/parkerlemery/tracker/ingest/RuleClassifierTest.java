@@ -1021,4 +1021,14 @@ class RuleClassifierTest {
 			.isFalse();
 	}
 
+
+	@Test
+	void closeSecondIsARejectionButAnotherRoleAloneIsNot() {
+		assertThat(classify("Update", "We got really good feedback on you, but unfortunately you were close second but "
+				+ "there is another role we would like to consider you for.").status())
+			.isEqualTo(DetectedStatus.REJECTED);
+		assertThat(classify("Update", "There is another role we would like to consider you for.").status())
+			.isNotEqualTo(DetectedStatus.REJECTED);
+	}
+
 }

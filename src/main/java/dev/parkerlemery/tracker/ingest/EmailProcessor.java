@@ -56,6 +56,21 @@ public class EmailProcessor {
 
 	static final String NOTE_NOT_ABOUT_A_JOB = "Not about a job";
 
+	static final String NOTE_THREAD_REPLY = "Added to the application's emails";
+
+	/**
+	 * Wording that keeps an unreadable reply from a matched employer in review rather than just linked: an offer, or
+	 * a decision or step no rule read ("we decided to go another way", "we'd like to bring you onsite").
+	 */
+	private static final java.util.regex.Pattern REPLY_NEEDS_REVIEW = java.util.regex.Pattern.compile(
+			"\\boffer(?:s|ed)?\\b|\\bcongratulations\\b|\\bcompensation\\b|\\bstart date\\b"
+					+ "|\\b(?:another|a different) way\\b|\\bon-?site\\b|\\b(?:next|final) round\\b",
+			java.util.regex.Pattern.CASE_INSENSITIVE);
+
+	/** Requisition ids: "R0003995", "JR12345", "REQ-1234", "2026-1234". */
+	private static final java.util.regex.Pattern REQUISITION_ID = java.util.regex.Pattern
+		.compile("\\b(?:R\\d{6,}|JR\\d{5,}|(?i:req)-?\\d{4,}|20\\d{2}-\\d{3,5})\\b");
+
 	/** Statuses whose email, for a job not yet tracked, creates its application (rulings M2-R21, M2-R22). */
 	private static final Set<ApplicationStatus> CREATING = EnumSet.of(ApplicationStatus.APPLIED, ApplicationStatus.OA,
 			ApplicationStatus.INTERVIEW);
@@ -216,6 +231,13 @@ public class EmailProcessor {
 				&& JobEvidence.score(message, trustedSender) == 0 && !RuleClassifier.hasRejectionSignal(message)) {
 			return new Outcome(InboundEmailState.IGNORED, null, null, NOTE_NOT_ABOUT_A_JOB);
 		}
+		// A thread reply ("Its Microsoft Teams", an out-of-office) from the one employer it matches is just linked,
+		// unless it might hold a decision or an offer.
+		if (classification.status() == DetectedStatus.UNKNOWN && match.kind() == MatchResult.Kind.MATCHED
+				&& !RuleClassifier.hasRejectionSignal(message)
+				&& !REPLY_NEEDS_REVIEW.matcher(RuleClassifier.text(message)).find()) {
+			return linked(match.applicationId(), NOTE_THREAD_REPLY);
+		}
 		Optional<ApplicationStatus> target = classification.status().toStatus();
 		if (target.isEmpty() || classification.confidence() < THRESHOLD) {
 			return new Outcome(InboundEmailState.PENDING_REVIEW, linked, candidateIds(match), NOTE_UNSURE);
@@ -223,6 +245,13 @@ public class EmailProcessor {
 		ApplicationStatus to = target.get();
 		return switch (match.kind()) {
 			case MATCHED -> {
+				Optional<String> newTitle = anotherRequisition(userId, match.applicationId(), message, extraction, to,
+						candidates);
+				if (newTitle.isPresent()) {
+					String company = candidate(match.applicationId(), candidates).companyName();
+					yield unmatched(userId, email, message, to, new EmailExtraction(company, newTitle.get(), THRESHOLD),
+							trustedSender);
+				}
 				Outcome outcome = matched(userId, email, match.applicationId(), to, candidates);
 				// Only an email that was acted on names the role; one held for review might be about another.
 				if (outcome.state() == InboundEmailState.LINKED || outcome.state() == InboundEmailState.AUTO_APPLIED) {
@@ -264,6 +293,51 @@ public class EmailProcessor {
 		}
 		statuses.applyAutomated(userId, appId, to, ChangedBy.EMAIL, sentAt, email.getId());
 		return new Outcome(InboundEmailState.AUTO_APPLIED, appId, null, "Moved to " + to.label());
+	}
+
+	/**
+	 * A confirmation matched to an application that has moved on is for another job at the company when the email
+	 * names a requisition id and the application is known by a different one (in its title, its job URL or an email
+	 * linked to it). Returns the new application's title: the extracted one, with the email's id appended when it is
+	 * the old application's title. Empty, so the email is linked as before, when either id is unknown.
+	 */
+	private Optional<String> anotherRequisition(long userId, long appId, EmailMessage message,
+			EmailExtraction extraction, ApplicationStatus to, List<MatchCandidate> candidates) {
+		MatchCandidate app = candidate(appId, candidates);
+		if (to != ApplicationStatus.APPLIED || !PAST_APPLIED.contains(app.status()) || extraction.title() == null) {
+			return Optional.empty();
+		}
+		Set<String> emailIds = requisitionIds(message.subject() + "\n" + message.bodyText());
+		if (emailIds.isEmpty()) {
+			return Optional.empty();
+		}
+		StringBuilder known = new StringBuilder(app.title());
+		jdbc.sql("SELECT job_url FROM applications WHERE id = ? AND user_id = ?").params(appId, userId)
+			.query(String.class).optional().ifPresent(url -> known.append('\n').append(url));
+		jdbc.sql("SELECT coalesce(subject, '') || ' ' || coalesce(body_text, '') FROM inbound_emails"
+				+ " WHERE application_id = ? AND user_id = ?").params(appId, userId)
+			.query(String.class).list().forEach(text -> known.append('\n').append(text));
+		Set<String> appIds = requisitionIds(known.toString());
+		if (appIds.isEmpty() || appIds.stream().anyMatch(emailIds::contains)) {
+			return Optional.empty();
+		}
+		String title = extraction.title().strip();
+		return Optional.of(title.equalsIgnoreCase(app.title().strip())
+				? title + " (" + emailIds.iterator().next() + ")" : title);
+	}
+
+	/** The requisition ids in {@code text}, upper-cased and without a hyphen after "REQ", in order. */
+	static Set<String> requisitionIds(String text) {
+		Set<String> ids = new java.util.LinkedHashSet<>();
+		java.util.regex.Matcher m = REQUISITION_ID.matcher(text == null ? "" : text);
+		while (m.find()) {
+			ids.add(m.group().toUpperCase(Locale.ROOT).replaceFirst("^REQ-", "REQ"));
+		}
+		return ids;
+	}
+
+	private static MatchCandidate candidate(long appId, List<MatchCandidate> candidates) {
+		return candidates.stream().filter(c -> c.applicationId() == appId).findFirst().orElseThrow();
 	}
 
 	/**

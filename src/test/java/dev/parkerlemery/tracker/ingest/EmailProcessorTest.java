@@ -808,7 +808,7 @@ class EmailProcessorTest {
 	void unreadableMailFromATrackedEmployerIsNeverIgnored() {
 		for (String body : List.of("Hi Sam, thanks for chatting. We decided to go another way, but best of luck.",
 				"Sadly we won't be extending an offer.", "We'd like to bring you onsite next week.",
-				"Congratulations! Attached are the compensation details and start date.", "Can you do Thursday at 2?")) {
+				"Congratulations! Attached are the compensation details and start date.")) {
 			long u = user();
 			long app = track(u, "Contoso", "Data Analyst", APPLIED);
 			long email = store(u, new EmailMessage("<" + java.util.UUID.randomUUID() + "@contoso.com>",
@@ -888,6 +888,133 @@ class EmailProcessorTest {
 
 		assertThat(processor.process(email)).isEqualTo(InboundEmailState.PENDING_REVIEW);
 		assertThat(applications.get(u, app).title()).isEqualTo("Role not stated in email");
+	}
+
+	// Follow-up: thread replies, a second requisition, "close second".
+
+	@Test
+	void schedulingReplyFromATrackedEmployerIsLinkedWithoutAStatusChange() {
+		long u = user();
+		long app = track(u, "Contoso", "Data Analyst", INTERVIEW);
+		for (String body : List.of("Thanks for reaching out, I will reach out to you on 23rd.", "Its Microsoft Teams",
+				"Can you do Thursday at 2?", "Thank You! I'll share the interview invite shortly.")) {
+			long email = store(u, new EmailMessage("<" + java.util.UUID.randomUUID() + "@contoso.com>",
+					"jordan@contoso.com", "Jordan Lee", "Re: Data Analyst", Instant.parse("2026-12-02T10:00:00Z"), body,
+					false));
+
+			assertThat(processor.process(email)).as(body).isEqualTo(InboundEmailState.LINKED);
+			InboundEmail e = reload(u, email);
+			assertThat(e.getApplicationId()).as(body).isEqualTo(app);
+			assertThat(e.getNote()).as(body).isEqualTo("Added to the application's emails");
+		}
+		assertThat(status(u, app)).isEqualTo(INTERVIEW);
+		assertThat(historySize(u, app)).isEqualTo(1);
+	}
+
+	@Test
+	void autoReplyFromATrackedEmployerIsLinked() {
+		long u = user();
+		long app = track(u, "Contoso", "Data Analyst", INTERVIEW);
+		long email = store(u, new EmailMessage("<ooo@contoso.com>", "jordan@contoso.com", "Jordan Lee",
+				"Automatic reply: Data Analyst", Instant.parse("2026-12-02T10:00:00Z"),
+				"I am currently out of the office with limited access to email and will respond when I return.", false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.LINKED);
+		assertThat(reload(u, email).getApplicationId()).isEqualTo(app);
+		assertThat(status(u, app)).isEqualTo(INTERVIEW);
+	}
+
+	@Test
+	void replyWithRejectionOrOfferWordingStillGoesToReview() {
+		for (String body : List.of("Sadly we won't be extending an offer.",
+				"Unfortunately the team chose someone else.")) {
+			long u = user();
+			long app = track(u, "Contoso", "Data Analyst", INTERVIEW);
+			long email = store(u, new EmailMessage("<" + java.util.UUID.randomUUID() + "@contoso.com>",
+					"jordan@contoso.com", "Jordan Lee", "Hi", Instant.parse("2026-12-02T10:00:00Z"), body, false));
+
+			assertThat(processor.process(email)).as(body).isEqualTo(InboundEmailState.PENDING_REVIEW);
+			assertThat(reload(u, email).getApplicationId()).as(body).isEqualTo(app);
+		}
+	}
+
+	@Test
+	void confirmationForADifferentRequisitionCreatesANewApplication() {
+		long u = user();
+		long old = track(u, "Contoso", "Software Engineer Intern (R0003986)", INTERVIEW);
+		long email = store(u, requisitionConfirmation("<req-new@myworkday.com>", "Software Engineer Intern R0003995"));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getNote()).isEqualTo("Created application");
+		assertThat(e.getApplicationId()).isNotEqualTo(old);
+		ApplicationDetails created = applications.get(u, e.getApplicationId());
+		assertThat(created.status()).isEqualTo(APPLIED);
+		assertThat(created.title()).isEqualTo("Software Engineer Intern R0003995");
+		assertThat(status(u, old)).isEqualTo(INTERVIEW);
+		assertThat(appCount(u)).isEqualTo(2);
+	}
+
+	/** The old application's requisition is known only from a recruiter email linked to it. */
+	@Test
+	void confirmationForADifferentRequisitionThanALinkedEmailsCreatesANewApplication() {
+		long u = user();
+		long old = track(u, "Contoso", "Software Engineer Intern", INTERVIEW);
+		long recruiter = store(u, new EmailMessage("<req-old@contoso.com>", "jordan@contoso.com", "Jordan Lee",
+				"Next steps", Instant.parse("2026-11-20T10:00:00Z"),
+				"I'm happy to move you forward for the R0003986 Software Engineer Intern opportunity.", false));
+		jdbc.sql("UPDATE inbound_emails SET application_id = ? WHERE id = ?").params(old, recruiter).update();
+		long email = store(u, new EmailMessage("<req-subject@myworkday.com>", "contoso@myworkday.com", "Contoso",
+				"Thank You For Applying! (R0003995)", Instant.parse("2026-12-02T10:00:00Z"),
+				"Thank you for applying to Contoso. Your application for Software Engineer Intern has been received.",
+				false));
+
+		assertThat(processor.process(email)).isEqualTo(InboundEmailState.AUTO_APPLIED);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getApplicationId()).isNotEqualTo(old);
+		assertThat(applications.get(u, e.getApplicationId()).title()).isEqualTo("Software Engineer Intern (R0003995)");
+		assertThat(status(u, old)).isEqualTo(INTERVIEW);
+	}
+
+	@Test
+	void confirmationForTheSameOrAnUnknownRequisitionIsLinked() {
+		for (String title : List.of("Software Engineer Intern R0003986", "Software Engineer Intern")) {
+			long u = user();
+			long old = track(u, "Contoso", "Software Engineer Intern (R0003986)", INTERVIEW);
+			long email = store(u, requisitionConfirmation("<" + java.util.UUID.randomUUID() + "@myworkday.com>", title));
+
+			assertThat(processor.process(email)).as(title).isEqualTo(InboundEmailState.LINKED);
+			InboundEmail e = reload(u, email);
+			assertThat(e.getApplicationId()).as(title).isEqualTo(old);
+			assertThat(e.getNote()).as(title).isEqualTo("Confirmation for an application that has moved on");
+			assertThat(appCount(u)).as(title).isEqualTo(1);
+		}
+	}
+
+	@Test
+	void closeSecondFromATrackedEmployerIsNeverLinkedSilently() {
+		long u = user();
+		long app = track(u, "Contoso", "Data Analyst", INTERVIEW);
+		long email = store(u, new EmailMessage("<close-second@contoso.com>", "jordan@contoso.com", "Jordan Lee",
+				"Update", Instant.parse("2026-12-02T10:00:00Z"),
+				"Hi Sam, we got really good feedback on you from the team, but you were a close second. There is "
+						+ "another role we would like to consider you for.",
+				false));
+
+		InboundEmailState state = processor.process(email);
+
+		InboundEmail e = reload(u, email);
+		assertThat(e.getDetectedStatus()).isEqualTo(DetectedStatus.REJECTED);
+		assertThat(state).isIn(InboundEmailState.PENDING_REVIEW, InboundEmailState.AUTO_APPLIED);
+		assertThat(e.getApplicationId()).isEqualTo(app);
+	}
+
+	private static EmailMessage requisitionConfirmation(String messageId, String title) {
+		return new EmailMessage(messageId, "contoso@myworkday.com", "Contoso", "Thank You For Applying!",
+				Instant.parse("2026-12-02T10:00:00Z"),
+				"Thank you for applying to Contoso. Your application for " + title + " has been received.", false);
 	}
 
 	private long user() {
