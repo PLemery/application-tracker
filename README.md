@@ -2,7 +2,7 @@
 
 A Spring Boot + PostgreSQL web app for tracking job applications. You paste a job URL and the app fills in the details. After that, it does most of the tracking itself: it reads your job-related emails to update statuses, marks applications as ghosted when they go quiet, notices when postings close, and sends follow-up reminders. A dashboard shows how your search is going.
 
-> **Status:** Milestone 1 is live at **[application-tracker-21b4.onrender.com](https://application-tracker-21b4.onrender.com)**. Use the "Sign in to the demo" button to try it. M2: email ingestion (merged; deploy in progress).
+> **Status:** Milestone 1 is live at **[application-tracker-21b4.onrender.com](https://application-tracker-21b4.onrender.com)**. Use the "Sign in to the demo" button to try it. Milestones 1 and 2 are done: the app reads my real job inbox every 2 hours and has tracked 85 of my applications from 216 emails, with two thirds of all status changes made by email rather than by hand. Next: M3 (URL import and the scheduler).
 > **Goal:** a resume-quality backend project I'll actually use during my own job search.
 
 ![Dashboard of the live demo: funnel, weekly activity, resume performance and upcoming interviews](docs/images/dashboard.png)
@@ -355,12 +355,20 @@ Phase 2, process (only once the label has been read to the end, so a backfill is
          any other status (OA, interview, rejection, …)   → PENDING_REVIEW, linked
        matched, transition not allowed                    → PENDING_REVIEW
        matched, transition allowed                        → AUTO_APPLIED (changed_by = EMAIL, dated by the email)
-       several applications match                        → PENDING_REVIEW with the candidates
+       several applications match                        → the one whose title matches exactly,
+                                                            else PENDING_REVIEW with the candidates
        no match, confident confirmation about a job       → AUTO_APPLIED: creates the application
+                                                            (titled "Role not stated in email" when the
+                                                            email names no job; a later email fills it in)
+       no match, confident OA or interview invite
+         that names the company and the job               → AUTO_APPLIED: creates it at that status
+       no match, nothing job-related in it                → IGNORED ("Not about a job")
        no match otherwise                                 → PENDING_REVIEW
 ```
 
-**Rejection safety net:** if an email holds any rejection wording ("unfortunately", "regret", "other candidates", …) and the winning rule says anything but REJECTED (APPLIED, OA, INTERVIEW, OFFER or IGNORE), its confidence is capped at 0.85, so it goes to `/inbox` instead of being filed as a confirmation or a step ("we will not schedule an interview") or dropped. A confirmation whose fine print uses that wording costs one click; a rejection is never silently lost.
+**Rejection safety net:** if an email holds any rejection wording ("unfortunately", "regret", "other candidates", …) and the winning rule says anything but REJECTED (APPLIED, OA, INTERVIEW, OFFER or IGNORE), its confidence is capped at 0.85, so it goes to `/inbox` instead of being filed as a confirmation or a step ("we will not schedule an interview") or dropped. A confirmation whose fine print uses that wording costs one click; a rejection is never silently lost. Conditional boilerplate is the one exception, because on my real inbox it was always a confirmation: "if you are not selected…", "candidates not selected will be notified", "unable to provide feedback to everyone who applies". Only that clause is skipped, so a real rejection sentence next to it still holds the email.
+
+**Tuned on a real inbox:** the first backfill (Sept–Dec, about 170 emails) left 111 for review. Two tuning rounds, each test-first with anonymized fixtures built from the real emails and an adversarial review, brought that to 1. Most of the gain came from three changes: company-only confirmations create an application with a placeholder title, ATS footers and "Join our Talent Community" no longer outvote real wording, and an email with nothing job-related in it is ignored instead of queued.
 
 **Learning from clicks:** when I dismiss an email I can tick "Always ignore emails from …", and when I accept one, "Trust … as a job sender". A rule matches the sender's address and display name together (a shared ATS address sends for every company). Ignore only applies to emails the pipeline couldn't act on anyway, never to a confident status, a detected rejection, or any email with rejection wording (the safety net's check, even when no rule could read the email); trust counts as a strong job signal and never lowers the 0.9 threshold.
 
@@ -427,7 +435,7 @@ Usable first, then automate. Milestone 1 gets a live, usable app on my resume as
 | Milestone | Scope | Done when |
 |---|---|---|
 | **1. Usable + live** | Project setup (Gradle, Docker Compose Postgres, Flyway, Testcontainers, CI); register/login (session for UI, JWT for API); applications, companies, resumes, interviews, contacts; status state machine + `status_history`; search; stats endpoints; web UI (list, detail, add/edit, dashboard); Swagger; Dockerfile; deploy to Render | I'm tracking my real applications on the live site, and the link is on my resume |
-| **2. Email ingestion + backfill** (merged; deploy in progress) | IMAP reader, matcher, rule classifier, confirmation-email handling, backfill of past months, `/inbox` review queue, sender rules | My past applications show up from my inbox with the right dates, and a real rejection email updates the status without my input |
+| **2. Email ingestion + backfill** (done, live) | IMAP reader, matcher, rule classifier, confirmation-email handling, backfill of past months, `/inbox` review queue, sender rules | My past applications show up from my inbox with the right dates, and a real rejection email updates the status without my input |
 | **3. Smart input + scheduler** | URL import (Greenhouse, Lever, Ashby APIs, JSON-LD, meta tags, SSRF-safe client); outbound email; scheduler (stage-specific reminders, "did you apply?", auto-ghost, posting liveness, interview prep, weekly digest) | Pasting a Greenhouse link fills the form, and stale applications get reminders and end up GHOSTED on their own |
 | **4. Stretch** | Richer UI (likely React + TypeScript on the same REST API), browser extension, LLM classifier/extraction, board watcher, ICS feed, resume suggestion, resume file uploads | — |
 
@@ -437,7 +445,7 @@ Usable first, then automate. Milestone 1 gets a live, usable app on my resume as
 
 > Built a Spring Boot + PostgreSQL job application tracker that updates itself: an email ingestion pipeline classifies recruiter emails and advances application status (with confidence thresholds and a review queue), scheduled jobs handle reminders, ghost detection and closed-posting checks, and URL import pulls jobs from Greenhouse/Lever/Ashby APIs and JSON-LD with SSRF protection. Audit-logged status history powers funnel analytics; integration-tested with Testcontainers and GreenMail in CI.
 
-Update this with real numbers once built (e.g. "tracked 80+ applications; 70% of status changes automated").
+Real numbers so far (Dec 2026): 85 applications tracked from 216 emails; 72 of 107 status changes (67%) made automatically from email; a 111-email review queue cut to 1 by tuning on the real inbox; 1,036 tests.
 
 ---
 

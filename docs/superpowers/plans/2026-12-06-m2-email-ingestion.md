@@ -65,9 +65,9 @@ Modified: `build.gradle.kts`, `AppProperties`, `ProductionChecks`, `application.
 
 ### Task 0: Pre-flight (orchestrator, not a subagent)
 
-- [ ] **Step 1:** `git checkout main && git pull && git checkout -b m2-email-ingestion`.
-- [ ] **Step 2: M1 tidy-ups** (from the M1 ledger's HANDOFF): give Parker the Rulings R1–R28 list from `.superpowers/sdd/2026-11-30-m1-usable-live/progress.md`; ask them to delete the Render env vars `SERVER_TOMCAT_REMOTEIP_REMOTEIPHEADER` and `LOGGING_LEVEL_ORG_APACHE_CATALINA_VALVES_REMOTEIPVALVE`; then delete that M1 workspace folder.
-- [ ] **Step 3: Send Parker one batched to-do list** (needed by Task 11, so they can do it while Tasks 1–10 run):
+- [x] **Step 1:** `git checkout main && git pull && git checkout -b m2-email-ingestion`.
+- [x] **Step 2: M1 tidy-ups** (from the M1 ledger's HANDOFF): give Parker the Rulings R1–R28 list from `.superpowers/sdd/2026-11-30-m1-usable-live/progress.md`; ask them to delete the Render env vars `SERVER_TOMCAT_REMOTEIP_REMOTEIPHEADER` and `LOGGING_LEVEL_ORG_APACHE_CATALINA_VALVES_REMOTEIPVALVE`; then delete that M1 workspace folder.
+- [x] **Step 3: Send Parker one batched to-do list** (needed by Task 11, so they can do it while Tasks 1–10 run):
   1. Turn on Gmail 2-Step Verification, then create an app password (myaccount.google.com/apppasswords). **Don't paste it into chat**; keep it for the Render step.
   2. Create the Gmail label `job-apps`.
   3. Create a filter (Settings → Filters → Create) with the search in `docs/deploy.md` (Task 10 writes it; send the same text now), action "Apply the label: job-apps", and tick **"Also apply filter to matching conversations"**. That tick is what labels past mail for the backfill.
@@ -89,13 +89,13 @@ Modified: `build.gradle.kts`, `AppProperties`, `ProductionChecks`, `application.
 - Produces: `InboundEmailRepository extends JpaRepository<InboundEmail, Long>` with `Optional<InboundEmail> findByIdAndUserId(long id, long userId)`, `long countByUserIdAndState(long userId, InboundEmailState state)`, `List<Long> findReceivedIds(long userId, int limit)` (state `RECEIVED`, ordered `received_at, id`), and `boolean insertIfAbsent(long userId, EmailMessage m, Instant fetchedAt)` (native `INSERT … ON CONFLICT (user_id, message_id) DO NOTHING`; true if inserted).
 - Produces: `AppProperties` gains `String ownerEmail` and `Mail mail` = `record Mail(boolean enabled, String host, int port, boolean ssl, String username, String password, String folder, LocalDate since, int fetchBatch, int processBatch)` whose `toString()` prints `password=****`.
 
-- [ ] **Step 1: Write the failing schema tests** in `InboundEmailSchemaTest` (`@IntegrationTest`, `JdbcClient`):
+- [x] **Step 1: Write the failing schema tests** in `InboundEmailSchemaTest` (`@IntegrationTest`, `JdbcClient`):
   - `sameMessageIdTwiceForOneUserIsRejected` and `sameMessageIdForTwoUsersIsAllowed`.
   - `deletingApplicationKeepsEmailWithNullApplicationId` (spec §5 Deleting).
   - `linkingAnotherUsersApplicationIsRejected` (composite FK).
   - `historyRowCanReferenceEmailAndDeletingApplicationStillWorks`.
-- [ ] **Step 2: Run them, expect FAIL** (`./gradlew test --tests '*InboundEmailSchemaTest'`: relation does not exist).
-- [ ] **Step 3: Write `V3__inbound_emails.sql`:**
+- [x] **Step 2: Run them, expect FAIL** (`./gradlew test --tests '*InboundEmailSchemaTest'`: relation does not exist).
+- [x] **Step 3: Write `V3__inbound_emails.sql`:**
 
 ```sql
 CREATE TABLE inbound_emails (
@@ -139,11 +139,11 @@ CREATE TABLE mail_sync_state (
 ```
 `SET NULL (application_id)` (Postgres 15+) nulls only that column; a plain `SET NULL` would also null `user_id` and fail.
 
-- [ ] **Step 4: Entity, enums, repository** as in Interfaces. Map `candidate_ids` with `@JdbcTypeCode(SqlTypes.ARRAY) Long[]`, `version` with `@Version`.
-- [ ] **Step 5: Config.** Add the Global Constraints keys to `application.yml` (`enabled: ${APP_MAIL_ENABLED:false}`, `username: ${APP_MAIL_USERNAME:}`, `password: ${APP_MAIL_PASSWORD:}`, `since: ${APP_MAIL_SINCE:2026-06-01}`, `owner-email: ${APP_OWNER_EMAIL:}`). `Mail`'s compact constructor: when `enabled`, require non-blank `username`, `password`, `host`, `folder`, non-null `since`, and batches > 0. `AppProperties`'s compact constructor: when `mail.enabled`, require non-blank `ownerEmail`, and reject `ownerEmail` equal (ignoring case) to `demo.email`. `ProductionChecks`: when `app.mail.enabled` is true, `requireSecret` for `app.mail.username`, `app.mail.password`, `app.owner-email`. Add the five env vars to `.env.example` (names only) and to `render.yaml` (`sync: false`, except `APP_MAIL_ENABLED` value `"false"`). Add the dependencies and `'m2-*'` to `ci.yml`.
-- [ ] **Step 6: Extend `AppPropertiesTest`:** `mailEnabledWithoutPasswordFails`, `mailEnabledWithoutOwnerFails`, `ownerEqualToDemoEmailFails`, `mailToStringHidesPassword`. Extend `ProdProfileStartupTest` with `prodWithMailEnabledAndNoPasswordFailsStartup`.
-- [ ] **Step 7: Run `./gradlew test`, expect all PASS.**
-- [ ] **Step 8: Commit** `feat: inbound_emails schema and mail configuration`.
+- [x] **Step 4: Entity, enums, repository** as in Interfaces. Map `candidate_ids` with `@JdbcTypeCode(SqlTypes.ARRAY) Long[]`, `version` with `@Version`.
+- [x] **Step 5: Config.** Add the Global Constraints keys to `application.yml` (`enabled: ${APP_MAIL_ENABLED:false}`, `username: ${APP_MAIL_USERNAME:}`, `password: ${APP_MAIL_PASSWORD:}`, `since: ${APP_MAIL_SINCE:2026-06-01}`, `owner-email: ${APP_OWNER_EMAIL:}`). `Mail`'s compact constructor: when `enabled`, require non-blank `username`, `password`, `host`, `folder`, non-null `since`, and batches > 0. `AppProperties`'s compact constructor: when `mail.enabled`, require non-blank `ownerEmail`, and reject `ownerEmail` equal (ignoring case) to `demo.email`. `ProductionChecks`: when `app.mail.enabled` is true, `requireSecret` for `app.mail.username`, `app.mail.password`, `app.owner-email`. Add the five env vars to `.env.example` (names only) and to `render.yaml` (`sync: false`, except `APP_MAIL_ENABLED` value `"false"`). Add the dependencies and `'m2-*'` to `ci.yml`.
+- [x] **Step 6: Extend `AppPropertiesTest`:** `mailEnabledWithoutPasswordFails`, `mailEnabledWithoutOwnerFails`, `ownerEqualToDemoEmailFails`, `mailToStringHidesPassword`. Extend `ProdProfileStartupTest` with `prodWithMailEnabledAndNoPasswordFailsStartup`.
+- [x] **Step 7: Run `./gradlew test`, expect all PASS.**
+- [x] **Step 8: Commit** `feat: inbound_emails schema and mail configuration`.
 
 ---
 
@@ -158,7 +158,7 @@ CREATE TABLE mail_sync_state (
 - Produces: `final class MimeMessages { static EmailMessage parse(MimeMessage message, Instant now) }` and, for tests and Task 5, `static EmailMessage parse(InputStream eml, Instant now)`.
 - Produces: `static final int MAX_BODY_CHARS = 20_000`.
 
-- [ ] **Step 1: Write failing tests** (build each `MimeMessage` in code or load a `.eml`):
+- [x] **Step 1: Write failing tests** (build each `MimeMessage` in code or load a `.eml`):
   - `prefersPlainTextPart` (multipart/alternative with both).
   - `convertsHtmlOnlyBodyToTextKeepingLineBreaks` (`<p>Hi</p><p>Thanks for applying</p>` → two lines; `<script>`/`<style>` content dropped).
   - `missingMessageIdGetsStableSyntheticId` (same input twice → same id, starts with `<synthetic-`; sha-256 of from + Date + subject).
@@ -167,10 +167,10 @@ CREATE TABLE mail_sync_state (
   - `decodesEncodedWordSubjectAndLatin1Body` (`=?UTF-8?B?…?=` subject with emoji; `charset=ISO-8859-1` body with `é`).
   - `keepsMarkupAsLiteralTextInSubject` (`<script>alert(1)</script>` subject stays that string).
   - `ignoresAttachments` (a PDF part contributes nothing).
-- [ ] **Step 2: Run, expect FAIL.**
-- [ ] **Step 3: Implement.** Walk the MIME tree; first `text/plain` wins, else first `text/html` through Jsoup (block elements and `<br>` become newlines, then collapse 3+ newlines to 2). Missing `From` → `fromAddress = "unknown"`.
-- [ ] **Step 4: Run, expect PASS.**
-- [ ] **Step 5: Commit** `feat: parse MIME email into stored text`.
+- [x] **Step 2: Run, expect FAIL.**
+- [x] **Step 3: Implement.** Walk the MIME tree; first `text/plain` wins, else first `text/html` through Jsoup (block elements and `<br>` become newlines, then collapse 3+ newlines to 2). Missing `From` → `fromAddress = "unknown"`.
+- [x] **Step 4: Run, expect PASS.**
+- [x] **Step 5: Commit** `feat: parse MIME email into stored text`.
 
 ---
 
@@ -188,11 +188,11 @@ Job alerts and newsletters are sent as bulk mail. The flag is one more signal th
 - Produces: `MimeMessages.parse` sets `bulk = true` when any of these headers is present: `List-Unsubscribe`, `List-Id`, or `Precedence` with the value `bulk`, `list` or `junk` (case-insensitive).
 - Produces: `inbound_emails.is_bulk boolean NOT NULL DEFAULT false` (V4), mapped on `InboundEmail` as `isBulk()`, and written by `insertIfAbsent`.
 
-- [ ] **Step 1: Write failing tests:** `listUnsubscribeMarksBulk`, `listIdMarksBulk`, `precedenceBulkMarksBulk`, `precedenceFirstClassIsNotBulk`, `noListHeadersIsNotBulk`; `InboundEmailRepositoryTest.insertIfAbsentStoresBulkFlag`.
-- [ ] **Step 2: Run, expect FAIL.**
-- [ ] **Step 3: Implement** (V4 migration, record component, parser, entity, insert).
-- [ ] **Step 4: Run `./gradlew build`, expect PASS.**
-- [ ] **Step 5: Commit** `feat: flag bulk-mail emails from list headers`.
+- [x] **Step 1: Write failing tests:** `listUnsubscribeMarksBulk`, `listIdMarksBulk`, `precedenceBulkMarksBulk`, `precedenceFirstClassIsNotBulk`, `noListHeadersIsNotBulk`; `InboundEmailRepositoryTest.insertIfAbsentStoresBulkFlag`.
+- [x] **Step 2: Run, expect FAIL.**
+- [x] **Step 3: Implement** (V4 migration, record component, parser, entity, insert).
+- [x] **Step 4: Run `./gradlew build`, expect PASS.**
+- [x] **Step 5: Commit** `feat: flag bulk-mail emails from list headers`.
 
 ---
 
@@ -209,7 +209,7 @@ Job alerts and newsletters are sent as bulk mail. The flag is one more signal th
 - Produces: `@Component ImapEmailSource implements EmailSource`, built from `AppProperties.Mail` and `Clock`. `sourceKey()` = `username + ":" + folder`.
 - Produces: `MailSyncStateRepository` (`JdbcClient`): `Optional<SyncCursor> load(String sourceKey)`, `void save(String sourceKey, SyncCursor cursor, Instant now)` (upsert), `void reset(String sourceKey)` (delete).
 
-- [ ] **Step 1: Write failing tests** with `GreenMailExtension(ServerSetupTest.IMAP)`, a user whose login matches the configured username, and a folder named `job-apps` created in GreenMail:
+- [x] **Step 1: Write failing tests** with `GreenMailExtension(ServerSetupTest.IMAP)`, a user whose login matches the configured username, and a folder named `job-apps` created in GreenMail:
   - `fetchesOnlyTheConfiguredFolder` (a message in INBOX is not returned).
   - `returnsMessagesInUidOrderUpToLimitAndResumes` (5 messages, limit 2 → 2, 2, 1; `complete` false, false, true).
   - `skipsMessagesBeforeSince` (`since` is compared with the IMAP internal date: `ReceivedDateTerm(GE, since)`).
@@ -217,10 +217,10 @@ Job alerts and newsletters are sent as bulk mail. The flag is one more signal th
   - `uidValidityChangeRestartsFromZero` (cursor with a different `uidValidity` → fetches from UID 1).
   - `missingFolderFailsWithClearMessage` (exception message names the folder).
   - `MailSyncStateRepositoryTest.saveThenLoadRoundTrips` and `saveTwiceUpdates`.
-- [ ] **Step 2: Run, expect FAIL.**
-- [ ] **Step 3: Implement.** One IMAP session per `fetch`, closed in `finally`. Connection and read timeouts 20 s (`mail.imap(s).connectiontimeout`, `.timeout`). Search `UID > lastUid AND received ≥ since`, sort by UID, take `limit`, parse each with `MimeMessages.parse(m, clock.instant())`. `next.lastUid` = highest UID returned (or unchanged if none). Never log the password.
-- [ ] **Step 4: Run, expect PASS.**
-- [ ] **Step 5: Commit** `feat: read the job-apps label over IMAP with a resumable cursor`.
+- [x] **Step 2: Run, expect FAIL.**
+- [x] **Step 3: Implement.** One IMAP session per `fetch`, closed in `finally`. Connection and read timeouts 20 s (`mail.imap(s).connectiontimeout`, `.timeout`). Search `UID > lastUid AND received ≥ since`, sort by UID, take `limit`, parse each with `MimeMessages.parse(m, clock.instant())`. `next.lastUid` = highest UID returned (or unchanged if none). Never log the password.
+- [x] **Step 4: Run, expect PASS.**
+- [x] **Step 5: Commit** `feat: read the job-apps label over IMAP with a resumable cursor`.
 
 ---
 
@@ -241,8 +241,8 @@ Job alerts and newsletters are sent as bulk mail. The flag is one more signal th
 - Produces: `record MatchResult(Kind kind, Long applicationId, List<Long> candidateIds)` with `enum Kind { MATCHED, AMBIGUOUS, NONE }` and factories `matched(long)`, `ambiguous(List<Long>)`, `none()`.
 - Produces: `@Component EmailMatcher` with `MatchResult match(EmailMessage email, EmailExtraction extraction, DetectedStatus status, List<MatchCandidate> candidates)`. Pure: no database.
 
-- [ ] **Step 1: Write failing `NamesTest`** covering each example above.
-- [ ] **Step 2: Write failing `EmailMatcherTest`:**
+- [x] **Step 1: Write failing `NamesTest`** covering each example above.
+- [x] **Step 2: Write failing `EmailMatcherTest`:**
   - `matchesBySenderDomain` (`jobs@stripe.com`, candidate company "Stripe").
   - `matchesByStoredCompanyDomain` (company named "Block" with domain `squareup.com`, sender `@squareup.com`).
   - `atsSenderMatchesByDisplayNameThenSubject` (`"Lumora Hiring Team" <no-reply@us.greenhouse-mail.io>`).
@@ -254,8 +254,8 @@ Job alerts and newsletters are sent as bulk mail. The flag is one more signal th
   - `nonConfirmationWithUnmatchedTitleIsAmbiguous` (status REJECTED, same setup → `AMBIGUOUS` with that company's applications).
   - `shortCompanyNamesNeedSenderOrDisplayNameMatch` (company key under 3 chars, e.g. "X", is never matched from subject/body text).
   - `noCandidatesIsNone`.
-- [ ] **Step 3: Run, expect FAIL.**
-- [ ] **Step 4: Implement `match`:**
+- [x] **Step 3: Run, expect FAIL.**
+- [x] **Step 4: Implement `match`:**
 
 ```
 companies ← distinct companies among candidates
@@ -272,8 +272,8 @@ if extraction.title present:
     if titled empty → status == APPLIED ? NONE : AMBIGUOUS(apps)
 if |apps| == 1 → MATCHED else AMBIGUOUS(apps)
 ```
-- [ ] **Step 5: Run, expect PASS.**
-- [ ] **Step 6: Commit** `feat: match emails to applications by sender, name and title`.
+- [x] **Step 5: Run, expect PASS.**
+- [x] **Step 6: Commit** `feat: match emails to applications by sender, name and title`.
 
 ---
 
@@ -344,12 +344,12 @@ Fixture corpus (each `.eml` has `From`, `Subject`, `Date`, `Message-ID` and a re
 | `recruiter-direct-confirmation.eml` (from `jane.doe@fernway.com`, no ATS: "Thanks for applying for the Java Developer role") | APPLIED, `JobEvidence` ≥ 2 | Fernway / Java Developer |
 | `apartment-application-received.eml` (property-management sender: "We've received your application for Unit 4B at Parkview Residences") | any status; `JobEvidence` < 2 | — |
 
-- [ ] **Step 1: Write the fixtures.**
-- [ ] **Step 2: Write failing parameterized tests:** `classifiesFixture(file, status)` asserting the status and, for every row except `rejection-unfortunately-only`, confidence ≥ 0.9; `rejectionWithOnlyUnfortunatelyIsBelowThreshold`; `extractsCompanyAndTitle(file, company, title)` for the APPLIED rows with confidence ≥ 0.9; `noExtractionFromRejectionsOrNewsletters`; `overlongTitleIsNotConfident`; `JobEvidenceTest`: every APPLIED fixture scores ≥ 2, `apartment-application-received` scores < 2, and each signal counts only once (an email that says "role" five times scores 1).
-- [ ] **Step 3: Run, expect FAIL.**
-- [ ] **Step 4: Implement** the classifier and extractor until the corpus passes. Don't special-case fixture file names or companies.
-- [ ] **Step 5: Run, expect PASS.**
-- [ ] **Step 6: Commit** `feat: rule-based email classifier and field extractor with fixture corpus`.
+- [x] **Step 1: Write the fixtures.**
+- [x] **Step 2: Write failing parameterized tests:** `classifiesFixture(file, status)` asserting the status and, for every row except `rejection-unfortunately-only`, confidence ≥ 0.9; `rejectionWithOnlyUnfortunatelyIsBelowThreshold`; `extractsCompanyAndTitle(file, company, title)` for the APPLIED rows with confidence ≥ 0.9; `noExtractionFromRejectionsOrNewsletters`; `overlongTitleIsNotConfident`; `JobEvidenceTest`: every APPLIED fixture scores ≥ 2, `apartment-application-received` scores < 2, and each signal counts only once (an email that says "role" five times scores 1).
+- [x] **Step 3: Run, expect FAIL.**
+- [x] **Step 4: Implement** the classifier and extractor until the corpus passes. Don't special-case fixture file names or companies.
+- [x] **Step 5: Run, expect PASS.**
+- [x] **Step 6: Commit** `feat: rule-based email classifier and field extractor with fixture corpus`.
 
 ---
 
@@ -385,7 +385,7 @@ The decision table (`note` texts are shown in the UI; keep them):
 
 Always store `detected_status`, `confidence`, `rule`, `extracted_company`, `extracted_title`, `processed_at`.
 
-- [ ] **Step 1: Write failing tests.** One test per table row (`row1IgnoredEmailIsLinkedNotQueued` … `row10UnknownCompanyGoesToReview`), plus:
+- [x] **Step 1: Write failing tests.** One test per table row (`row1IgnoredEmailIsLinkedNotQueued` … `row10UnknownCompanyGoesToReview`), plus:
   - `createdApplicationHasEmailCreationRowDatedBySentAt` (history row `changed_by = EMAIL`, `inbound_email_id` set, `applied_at` = Date header).
   - `secondConfirmationForSameJobLinksInsteadOfDuplicating` (LinkedIn email then Greenhouse email for the same company and title → one application; the second email is LINKED).
   - `secondRoleAtSameCompanyCreatesSecondApplication`.
@@ -395,10 +395,10 @@ Always store `detected_status`, `confidence`, `rule`, `extracted_company`, `extr
   - `processingANonReceivedEmailDoesNothing` (call `process` twice → one history row).
   - `otherUsersApplicationsAreNeverCandidates`.
   - `JobApplicationServiceTest.createFromEmailRecordsEmailSource`.
-- [ ] **Step 2: Run, expect FAIL.**
-- [ ] **Step 3: Implement** in the order: classify → extract → load candidates → match → table. Check row 5 before calling `applyAutomated`: an exception inside the transaction would mark it rollback-only.
-- [ ] **Step 4: Run, expect PASS** (also run the full suite: `StatusChangeView` changed).
-- [ ] **Step 5: Commit** `feat: process inbound emails into status changes, new applications or review items`.
+- [x] **Step 2: Run, expect FAIL.**
+- [x] **Step 3: Implement** in the order: classify → extract → load candidates → match → table. Check row 5 before calling `applyAutomated`: an exception inside the transaction would mark it rollback-only.
+- [x] **Step 4: Run, expect PASS** (also run the full suite: `StatusChangeView` changed).
+- [x] **Step 5: Commit** `feat: process inbound emails into status changes, new applications or review items`.
 
 ---
 
@@ -420,7 +420,7 @@ Always store `detected_status`, `confidence`, `rule`, `extracted_company`, `extr
 - Produces: `@MailIntegrationTest` = `@IntegrationTest` + `@TestPropertySource(properties = { "app.mail.enabled=true", "app.mail.host=localhost", "app.mail.port=3143", "app.mail.ssl=false", "app.mail.username=owner@test.local", "app.mail.password=test-pass", "app.owner-email=owner@test.local", "app.mail.since=2020-01-01" })`. All mail integration tests use exactly this, so they share one extra context. Each test class registers `GreenMailExtension(ServerSetupTest.IMAP)` with per-method lifecycle and calls `MailSyncStateRepository.reset(sourceKey)` in `@BeforeEach`. The owner user is created once if absent.
 - Produces: `LocalJobScheduler`, `@Profile("local-jobs")`, `@EnableScheduling`: calls `JobRunner.run("email-check")` every 30 minutes (first run after 1 minute), swallowing `JobAlreadyRunningException`.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `newConfirmationCreatesApplication` (deliver a fixture to GreenMail `job-apps`, run, assert application + AUTO_APPLIED).
   - `backfillOutOfUidOrderEndsWithCorrectHistory` (deliver the rejection first, then the confirmation dated a week earlier, using a second `EmailCheckJob` built in the test through its package-private constructor with the same beans and a copy of `AppProperties.Mail` whose `fetchBatch` is 1: run 1 and run 2 fetch only, run 3 processes; final status REJECTED, history APPLIED@confirmation date → REJECTED@rejection date).
   - `fetchNotCompleteMeansNoProcessing`.
@@ -428,15 +428,15 @@ Always store `detected_status`, `confidence`, `rule`, `extracted_company`, `extr
   - `poisonEmailGoesToReviewAndOthersStillProcess` (one row the processor throws on, e.g. a `@MockitoSpyBean` on the classifier throwing for one subject).
   - `disabledMailReturnsZero` (plain `@IntegrationTest` context; mail is off by default).
   - `EmailRequeueJobTest.requeuesUntouchedPendingOnly` (ACCEPTED/DISMISSED/AUTO_APPLIED untouched).
-- [ ] **Step 2: Run, expect FAIL.**
-- [ ] **Step 3: Implement** the jobs and the scheduler.
-- [ ] **Step 4: Update `jobs.yml`:**
+- [x] **Step 2: Run, expect FAIL.**
+- [x] **Step 3: Implement** the jobs and the scheduler.
+- [x] **Step 4: Update `jobs.yml`:**
   - Add the schedule `- cron: "*/30 * * * *"` (email-check).
   - Choose the job: `JOB: ${{ inputs.job || (github.event.schedule == '*/30 * * * *' && 'email-check') || 'demo-reset' }}`.
   - Add a `workflow_dispatch` input `repeat` (default `1`, the description says "max 30, for backfill"). The step loops up to `repeat` times and stops early when the response's `items` (read with `jq`) is 0. Keep the existing curl flags.
   - Update the header comment.
-- [ ] **Step 5: Run `./gradlew test`, expect PASS.**
-- [ ] **Step 6: Commit** `feat: email-check job with batched backfill, requeue job and schedule`.
+- [x] **Step 5: Run `./gradlew test`, expect PASS.**
+- [x] **Step 6: Commit** `feat: email-check job with batched backfill, requeue job and schedule`.
 
 ---
 
@@ -461,7 +461,7 @@ Always store `detected_status`, `confidence`, `rule`, `extracted_company`, `extr
   - `List<LinkedEmailView> forApplication(long userId, long appId)`.
 - Produces: `/api/v1/inbox` endpoints (JWT chain): `GET /inbox`, `GET /inbox/{id}`, `POST /inbox/{id}/accept` (body `AcceptCommand`), `POST /inbox/{id}/dismiss`, `POST /inbox/{id}/reopen`. Errors as `ProblemDetail`, in the M1 controllers' style and Swagger annotations.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `acceptAppliesDetectedStatusDatedByEmail`.
   - `acceptCanOverrideStatus`.
   - `acceptLinkOnlyChangesNothing`.
@@ -474,10 +474,10 @@ Always store `detected_status`, `confidence`, `rule`, `extracted_company`, `extr
   - `otherUsersApplicationIdInAcceptIs404`.
   - `candidatesExcludeDeletedApplications`.
   - `unauthenticatedApiIs401`.
-- [ ] **Step 2: Run, expect FAIL.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run, expect PASS.**
-- [ ] **Step 5: Commit** `feat: inbox review service and API`.
+- [x] **Step 2: Run, expect FAIL.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run, expect PASS.**
+- [x] **Step 5: Commit** `feat: inbox review service and API`.
 
 ---
 
@@ -503,7 +503,7 @@ Page content per pending item: subject, sender, date in the user's zone, the det
 
 Plus a Dismiss button. The empty review tab says "Nothing to review. New emails are checked every 30 minutes."
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `inboxListsPendingOldestFirst`.
   - `handledTabShowsOutcomes`.
   - `acceptFormMovesStatusAndShowsUndo` (htmx header).
@@ -513,10 +513,10 @@ Plus a Dismiss button. The empty review tab says "Nothing to review. New emails 
   - `htmlInSubjectAndBodyIsEscaped` (subject `<script>alert(1)</script>` appears as `&lt;script&gt;`).
   - `navShowsPendingCount`.
   - `detailPageListsLinkedEmailsAndLinksTimelineTag`.
-- [ ] **Step 2: Run, expect FAIL.**
-- [ ] **Step 3: Implement**, reusing the M1 layout fragments, flash, date formatting and htmx redirect helpers.
-- [ ] **Step 4: Run, expect PASS.** Then start the app (`./gradlew bootRun`), insert a few rows by hand or with the demo seed from Task 10, and look at `/inbox` in a browser at desktop and phone widths.
-- [ ] **Step 5: Commit** `feat: inbox review pages and email links on applications`.
+- [x] **Step 2: Run, expect FAIL.**
+- [x] **Step 3: Implement**, reusing the M1 layout fragments, flash, date formatting and htmx redirect helpers.
+- [x] **Step 4: Run, expect PASS.** Then start the app (`./gradlew bootRun`), insert a few rows by hand or with the demo seed from Task 10, and look at `/inbox` in a browser at desktop and phone widths.
+- [x] **Step 5: Commit** `feat: inbox review pages and email links on applications`.
 
 ---
 
@@ -554,7 +554,7 @@ When Parker dismisses or accepts an inbox item, they can tell the app to remembe
   - The Accept forms get "Trust {name} <{address}> as a job sender".
   - The Handled tab gets a "Sender rules" section listing the rules, each with a Remove button (CSRF; htmx removes the row).
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `ignoredSenderAlertIsIgnoredNotQueued` (an UNKNOWN email from an ignored sender → IGNORED).
   - `ignoredSenderNeverOverridesConfidentStatus` (a strong rejection from an ignored sender still moves the application to REJECTED).
   - `sharedAtsAddressIsDistinguishedByDisplayName` (ignoring "Lumora Hiring Team" leaves "Fernway Hiring Team" on the same address unaffected).
@@ -563,10 +563,10 @@ When Parker dismisses or accepts an inbox item, they can tell the app to remembe
   - `otherUsersRuleIs404AndNeverApplies`.
   - `senderRuleNameWithMarkupIsEscaped`.
   - `removeRuleFromHandledTab`.
-- [ ] **Step 2: Run, expect FAIL.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run `./gradlew build`, expect PASS.**
-- [ ] **Step 5: Commit** `feat: remember senders to ignore or trust from inbox decisions`.
+- [x] **Step 2: Run, expect FAIL.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run `./gradlew build`, expect PASS.**
+- [x] **Step 5: Commit** `feat: remember senders to ignore or trust from inbox decisions`.
 
 ---
 
@@ -579,11 +579,11 @@ When Parker dismisses or accepts an inbox item, they can tell the app to remembe
 **Interfaces:**
 - Consumes: `InboundEmail`, `createFromEmail` / `applyAutomated` (or direct inserts, matching how `DemoDataService` already seeds history).
 
-- [ ] **Step 1: Write failing tests:** `resetSeedsInboxItems` (at least 2 PENDING_REVIEW, 1 AUTO_APPLIED with an EMAIL history row, 1 IGNORED, all fictional); `resetTwiceLeavesSameCounts`; `resetDeletesDemoEmailsOnly` (another user's emails are untouched).
-- [ ] **Step 2: Run, expect FAIL.**
-- [ ] **Step 3: Implement.** The reset deletes the demo user's `inbound_emails` before its applications. The seed is fixed (no randomness), like the existing seed.
-- [ ] **Step 4: Run, expect PASS.**
-- [ ] **Step 5: Docs.**
+- [x] **Step 1: Write failing tests:** `resetSeedsInboxItems` (at least 2 PENDING_REVIEW, 1 AUTO_APPLIED with an EMAIL history row, 1 IGNORED, all fictional); `resetTwiceLeavesSameCounts`; `resetDeletesDemoEmailsOnly` (another user's emails are untouched).
+- [x] **Step 2: Run, expect FAIL.**
+- [x] **Step 3: Implement.** The reset deletes the demo user's `inbound_emails` before its applications. The seed is fixed (no randomness), like the existing seed.
+- [x] **Step 4: Run, expect PASS.**
+- [x] **Step 5: Docs.**
   - `docs/deploy.md`: new "Email ingestion (Gmail)" section:
     - The four Parker steps from Task 0 Step 3.
     - The filter search: `from:(greenhouse.io OR greenhouse-mail.io OR lever.co OR ashbyhq.com OR myworkday.com OR smartrecruiters.com OR icims.com OR jobvite.com OR workablemail.com OR jobs-noreply@linkedin.com OR hackerrank.com OR codesignal.com) OR subject:("thank you for applying" OR "thanks for applying" OR "your application" OR "application received" OR "interview" OR "assessment" OR "candidate" OR "position" OR "role" OR "recruiter" OR "opportunity") OR "your candidacy" OR "talent acquisition" OR "hiring team"`. Explain that the filter is deliberately broad: the app's own checks (job signals, 0.9 confidence, `/inbox` review) handle the noise. Add an optional tip for excluding known non-job senders (`-from:` / `-subject:(lease OR apartment OR rental)`).
@@ -597,18 +597,18 @@ When Parker dismisses or accepts an inbox item, they can tell the app to remembe
     - API list: add `reopen`.
     - Automation section: describe the fetch → process phases and the decision table in short form.
     - Build plan: mark M2.
-- [ ] **Step 6: Commit** `feat: demo inbox seed; docs for Gmail setup and backfill`.
+- [x] **Step 6: Commit** `feat: demo inbox seed; docs for Gmail setup and backfill`.
 
 ---
 
 ### Task 11: Milestone review, merge, deploy, first backfill (orchestrator + Parker)
 
-- [ ] **Step 1: Whole-branch code review** via `superpowers:requesting-code-review`, plus a security review. Focus: hostile email content (escaping, no fetching), isolation of inbox items and candidate ids, the owner-only rule and the demo guard, password handling and logging, CSRF on the inbox forms, idempotency. Fix every important finding, with tests, before continuing.
-- [ ] **Step 2: PR.** `gh pr create --base main --head m2-email-ingestion` with a summary and test evidence. Wait for CI to go green, then merge (keep the history).
-- [ ] **Step 3: Deploy with mail off** (Render auto-deploys from `main` after checks pass). Smoke-test: the demo inbox shows the seeded items; `email-check` run by hand returns `{"items":0}` while mail is disabled.
-- [ ] **Step 4: Parker enters the mail secrets.** Write the variable names (never the values) into a scratchpad file and open it for Parker. Parker pastes the app password and the other values into Render → Environment, with `APP_MAIL_ENABLED=true`. Render redeploys.
-- [ ] **Step 5: First backfill.** Run the `Jobs` workflow by hand (`email-check`, repeat 30), repeating until a run reports 0 items. Check `job_runs` for failures.
-- [ ] **Step 6: Check-in #3.** Report to Parker:
+- [x] **Step 1: Whole-branch code review** via `superpowers:requesting-code-review`, plus a security review. Focus: hostile email content (escaping, no fetching), isolation of inbox items and candidate ids, the owner-only rule and the demo guard, password handling and logging, CSRF on the inbox forms, idempotency. Fix every important finding, with tests, before continuing.
+- [x] **Step 2: PR.** `gh pr create --base main --head m2-email-ingestion` with a summary and test evidence. Wait for CI to go green, then merge (keep the history).
+- [x] **Step 3: Deploy with mail off** (Render auto-deploys from `main` after checks pass). Smoke-test: the demo inbox shows the seeded items; `email-check` run by hand returns `{"items":0}` while mail is disabled.
+- [x] **Step 4: Parker enters the mail secrets.** Write the variable names (never the values) into a scratchpad file and open it for Parker. Parker pastes the app password and the other values into Render → Environment, with `APP_MAIL_ENABLED=true`. Render redeploys.
+- [x] **Step 5: First backfill.** Run the `Jobs` workflow by hand (`email-check`, repeat 30), repeating until a run reports 0 items. Check `job_runs` for failures.
+- [x] **Step 6: Check-in #3.** Report to Parker:
   - counts by state;
   - applications created;
   - status changes made;
@@ -616,4 +616,4 @@ When Parker dismisses or accepts an inbox item, they can tell the app to remembe
   - the top `rule` / `note` values among PENDING_REVIEW items.
 
   Ask them to skim `/applications` and `/inbox` for anything wrong. Tune rules and fixtures from what they report (each real miss becomes a new anonymized fixture with a failing test first), ship via a PR, then run `email-requeue` and `email-check`.
-- [ ] **Step 7: Confirm the exit criteria** (spec §6): the backfill recreated past applications with correct dates, and a new real email produced a correct update or inbox item. Update the README status, and the resume bullet with real numbers when there are enough.
+- [x] **Step 7: Confirm the exit criteria** (spec §6): the backfill recreated past applications with correct dates, and a new real email produced a correct update or inbox item. Update the README status, and the resume bullet with real numbers when there are enough.
